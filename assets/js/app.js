@@ -9,7 +9,7 @@ import {
   loadQuestions, openDeadline, pick, restoreSession, score, selectAnswer, themeById, translateSession,
 } from "./quiz.js";
 import {
-  PARTS, chapterLabel, findById, getRules, loadRules, refLabel, renderChapter, renderFragment, resolve, search,
+  PARTS, chapterLabel, findById, getRules, loadRules, refLabel, renderChapter, renderFragment, resolve, search, matchingRanges, queryTerms, translatedAnchor,
 } from "./rules.js";
 
 const app = document.getElementById("app");
@@ -69,6 +69,11 @@ function restoreAndRoute() {
   route();
 }
 
+document.querySelector(".skip").addEventListener("click", (e) => {
+  e.preventDefault();
+  app.focus();
+});
+
 function go(hash) {
   if (location.hash === hash) route();
   else location.hash = hash;
@@ -80,7 +85,10 @@ function setTitle(title) {
 
 function focusMain() {
   window.scrollTo(0, 0);
-  app.focus({ preventScroll: true });
+  const heading = app.querySelector("h1, h2");
+  const target = heading || app;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
 }
 
 // ---------- Accueil ----------
@@ -302,6 +310,7 @@ function renderQuestion(resumeExisting = false) {
         ${exam && !done ? `<span class="timer" id="timer" aria-live="off"></span>` : exam ? "" : `<span class="badge accent">${score(s)} ✓</span>`}
       </div>
       <div class="progress" aria-hidden="true"><i style="width:${(s.index / total) * 100}%"></i></div>
+      ${getLang() === "en" && !getBank().questions.some((q) => q.id === item.q.id) ? `<p class="muted small">${t("session.frenchSource")}</p>` : ""}
       <p class="question" id="q-text">${esc(item.q.q)}</p>
       ${item.q.img ? `<div class="qimg"><img src="${esc(item.q.img)}" alt="${t("quiz.image")}"></div>` : ""}
       <ul class="choices" role="list" aria-labelledby="q-text">
@@ -355,7 +364,7 @@ function renderQuestion(resumeExisting = false) {
   document.getElementById("quit").addEventListener("click", quitSession);
 
   document.onkeydown = (e) => {
-    if (!document.getElementById("sheet").hidden || e.target.closest?.("input, textarea")) return;
+    if (!document.getElementById("sheet").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true]") || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const k = e.key.toUpperCase();
     const idx = "1234".includes(k) && k.length === 1 ? Number(k) - 1 : LETTERS.indexOf(k);
     if (idx >= 0 && idx < buttons.length && k.length === 1) { e.preventDefault(); choose(idx); }
@@ -373,8 +382,14 @@ function nextLabel() {
 function showCorrection(item, buttons) {
   buttons.forEach((b, j) => {
     b.disabled = true;
-    if (j === item.correct) b.classList.add("correct");
-    else if (j === item.chosen) b.classList.add("wrong");
+    if (j === item.correct || j === item.chosen) {
+      const right = j === item.correct;
+      b.classList.add(right ? "correct" : "wrong");
+      const marker = document.createElement("span");
+      marker.className = "choice-marker";
+      marker.textContent = right ? "✓ " + t("quiz.right") : "✗ " + t("quiz.wrong");
+      b.append(marker);
+    }
   });
   const ok = isRight(item);
   // En cas de bonne réponse, l'explication est repliée pour enchaîner plus vite.
@@ -466,6 +481,7 @@ function viewResults() {
           const ok = isRight(it);
           const mine = it.chosen === null ? t("results.noAnswer") : it.choices[it.chosen];
           return `<li class="card review-item ${ok ? "ok" : "ko"}">
+            ${getLang() === "en" && !available.has(it.q.id) ? `<p class="muted small">${t("session.frenchSource")}</p>` : ""}
             <p class="q">${i + 1}. ${esc(it.q.q)}</p>
             ${ok ? `<p class="ans-ok">✓ ${esc(it.q.a)}</p>` : `<p class="ans-ko">✗ ${t("results.yourAnswer")} ${esc(mine)}</p><p class="ans-ok">✓ ${esc(it.q.a)}</p>`}
             <p class="muted small">${esc(it.q.why)}</p>
@@ -523,7 +539,7 @@ function tocHtml(activeChapter) {
     return `<h3>${esc(part.label)}</h3>${chapters.map((c) => {
       const active = activeChapter && c.id === activeChapter.id;
       const subs = active ? c.sections.filter((s) => s.level === 2) : [];
-      return `<a href="#/regles/${esc(c.id)}" class="${active ? "active" : ""}">${esc(part.id === "casebook" ? `${c.num}. ${c.title}` : chapterLabel(c))}</a>
+      return `<a href="#/regles/${esc(c.id)}" class="${active ? "active" : ""}" ${active ? 'aria-current="location"' : ""}>${esc(part.id === "casebook" ? `${c.num}. ${c.title}` : chapterLabel(c))}</a>
         ${subs.length ? `<div class="sub">${subs.map((s) => `<a href="#/regles/${esc(s.id)}">${esc(s.num)} ${esc(s.title)}</a>`).join("")}</div>` : ""}`;
     }).join("")}`;
   }).join("");
@@ -533,9 +549,13 @@ function backToQuiz() {
   return isActive(session) ? `<div class="btn-row" style="margin-top:0;margin-bottom:12px"><a class="btn" href="#/quiz">${t("rules.backToQuiz")}</a></div>` : "";
 }
 
-function searchBar(value = "") {
+function searchBar(value = "", part = "") {
   return `<form class="searchbar" role="search" id="rules-search">
       <input type="search" id="rules-q" value="${esc(value)}" placeholder="${t("rules.searchPlaceholder")}" aria-label="${t("search.label")}" autocomplete="off">
+      <select id="rules-part" aria-label="${t("rules.filterPart")}">
+        <option value="">${t("rules.allParts")}</option>
+        ${PARTS.map((p) => `<option value="${p.id}" ${p.id === part ? "selected" : ""}>${esc(p.label)}</option>`).join("")}
+      </select>
       <button class="btn primary" type="submit">${t("search.submit")}</button>
     </form>`;
 }
@@ -545,26 +565,29 @@ function bindSearch() {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const q = document.getElementById("rules-q").value.trim();
-    go(q ? `#/regles?q=${encodeURIComponent(q)}` : "#/regles");
+    const part = document.getElementById("rules-part")?.value || "";
+    go(q ? `#/regles?q=${encodeURIComponent(q)}${part ? "&part=" + encodeURIComponent(part) : ""}` : "#/regles");
   });
 }
 
 function viewRules(parts, params) {
   const id = parts[0];
   const q = params.get("q");
+  const part = PARTS.some((p) => p.id === params.get("part")) ? params.get("part") : "";
   if (id) return showRule(id, params.get("hl"));
   setTitle(t("rules.title"));
   renderedChapter = null;
   const rules = getRules();
   if (q) {
     const direct = findById(q);
-    const hits = search(q);
+    const hits = search(q, Infinity, part);
     app.innerHTML = `
       ${backToQuiz()}
       <h1>${t("rules.searchTitle")}</h1>
-      ${searchBar(q)}
+      ${searchBar(q, part)}
       ${direct ? `<div class="btn-row" style="margin-top:0"><a class="btn primary" href="#/regles/${esc(direct)}">${t("rules.goTo", { label: esc(refLabel(direct)) })}</a></div>` : ""}
       <p class="muted">${hits.length ? t("rules.hits", { n: hits.length, q: esc(q) }) : t("rules.noHits", { q: esc(q) })}</p>
+      ${hits.length ? "" : `<p>${t("rules.searchHelp")}</p>`}
       <ul class="results">
         ${hits.map((h) => `<li class="result"><a class="card" href="#/regles/${esc(h.anchor)}?hl=${encodeURIComponent(h.words.join(" "))}">
             <div class="where">${esc(h.where)}</div><p class="snip">${h.html}</p></a></li>`).join("")}
@@ -591,14 +614,16 @@ function viewRules(parts, params) {
 }
 
 function showRule(id, hl) {
+  if (!resolve(id)) id = translatedAnchor(id, getLang());
   const target = resolve(id);
   if (!target) {
-    app.innerHTML = `<h1>${t("rules.notFound")}</h1><p>${t("rules.notFoundText", { id: esc(id) })}</p><a class="btn" href="#/regles">${t("rules.back")}</a>`;
+    app.innerHTML = `<h1>${t("rules.notFound")}</h1><p>${t("rules.notFoundText", { id: esc(id) })}</p><p>${t("rules.tryLanguage")}</p><a class="btn" href="#/regles">${t("rules.back")}</a>`;
+    focusMain();
     return;
   }
   const chapter = target.chapter;
   setTitle(target.label);
-  if (renderedChapter !== chapter.id) {
+  { // reconstruire évite les anciens surlignages et marque la cible courante
     const rules = getRules();
     const idx = rules.chapters.indexOf(chapter);
     const prev = rules.chapters[idx - 1];
@@ -633,29 +658,29 @@ function showRule(id, hl) {
     el.classList.remove("flash");
     void el.offsetWidth;
     el.classList.add("flash");
-    if (hl) highlight(el.classList.contains("sec") ? el.nextElementSibling : el, hl);
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    if (hl) highlight(el, hl);
   } else {
-    window.scrollTo(0, 0);
+    focusMain();
+    if (hl) highlight(document.querySelector("#chapter .chap"), hl);
   }
 }
 
 // Surligne les mots recherchés dans l'élément ciblé (et le paragraphe qui suit un titre).
 function highlight(root, words) {
   if (!root) return;
-  const terms = norm(words).split(/\s+/).filter(Boolean);
-  const scope = root.matches("h4") && root.nextElementSibling ? [root, root.nextElementSibling] : [root];
-  for (const node of scope) {
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-    const texts = [];
-    while (walker.nextNode()) texts.push(walker.currentNode);
-    for (const text of texts) {
-      const n = norm(text.data);
-      if (n.length !== text.data.length) continue; // évite un décalage dû aux caractères normalisés
-      const hit = terms.map((w) => n.indexOf(w)).find((i) => i >= 0);
-      if (hit === undefined) continue;
-      const w = terms.find((x) => n.indexOf(x) === hit);
-      const after = text.splitText(hit);
-      after.splitText(w.length);
+  const terms = queryTerms(words);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!root.matches("li") || node.parentElement.closest("li") === root) texts.push(node);
+  }
+  for (const text of texts) {
+    for (const [from, to] of matchingRanges(text.data, terms).reverse()) {
+      const after = text.splitText(from);
+      after.splitText(to - from);
       const mark = document.createElement("mark");
       after.parentNode.replaceChild(mark, after);
       mark.appendChild(after);
@@ -665,6 +690,9 @@ function highlight(root, words) {
 
 // ---------- Feuille « voir la règle » ----------
 
+let returnFocus = null;
+let inertBefore = [];
+
 function openSheet(ref) {
   if (isActive(session) && session.mode === "exam") return;
   const sheet = document.getElementById("sheet");
@@ -672,8 +700,11 @@ function openSheet(ref) {
   document.getElementById("sheet-title").textContent = frag.title;
   document.getElementById("sheet-body").innerHTML = `${frag.html}
     <div class="btn-row"><a class="btn" href="#/regles/${esc(ref)}">${t("rules.openFull")}</a></div>`;
+  returnFocus = document.activeElement;
+  inertBefore = [...document.body.children].filter((el) => el !== sheet && !el.matches("script"))
+    .map((el) => [el, el.inert]);
+  for (const [el] of inertBefore) el.inert = true;
   sheet.hidden = false;
-  sheet.dataset.returnFocus = document.activeElement?.dataset?.ref ?? "";
   sheet.querySelector(".sheet-head [data-close]").focus();
 }
 
@@ -681,8 +712,10 @@ function closeSheet() {
   const sheet = document.getElementById("sheet");
   if (sheet.hidden) return;
   sheet.hidden = true;
-  const ref = sheet.dataset.returnFocus;
-  if (ref) app.querySelector(`[data-ref="${CSS.escape(ref)}"]`)?.focus();
+  for (const [el, inert] of inertBefore) el.inert = inert;
+  inertBefore = [];
+  if (returnFocus?.isConnected) returnFocus.focus();
+  returnFocus = null;
 }
 
 document.getElementById("sheet").addEventListener("click", (e) => {
@@ -690,7 +723,16 @@ document.getElementById("sheet").addEventListener("click", (e) => {
   if (e.target.closest("a[href^='#/']")) closeSheet();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeSheet();
+  const sheet = document.getElementById("sheet");
+  if (sheet.hidden) return;
+  if (e.key === "Escape") { e.preventDefault(); closeSheet(); }
+  if (e.key === "Tab") {
+    const focusables = [...sheet.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']")]
+      .filter((el) => el.getClientRects().length);
+    if (!focusables.length) return;
+    if (e.shiftKey && document.activeElement === focusables[0]) { e.preventDefault(); focusables.at(-1).focus(); }
+    else if (!e.shiftKey && document.activeElement === focusables.at(-1)) { e.preventDefault(); focusables[0].focus(); }
+  }
 });
 
 function feminineNote() {
@@ -785,6 +827,7 @@ async function switchLang() {
   if (button.disabled) return;
   button.disabled = true;
   const previous = getLang();
+  const { parts } = parseHash();
   setLang(previous === "fr" ? "en" : "fr");
   try {
     await Promise.all([loadRules(), loadQuestions()]);
@@ -799,6 +842,10 @@ async function switchLang() {
   }
   // Un changement explicite prime sur le paramètre de langue d’arrivée.
   const currentUrl = new URL(location.href);
+  if (parts[0] === "regles" && parts[1]) {
+    currentUrl.hash = "#/regles/" + encodeURIComponent(translatedAnchor(parts[1], getLang()));
+    history.replaceState(null, "", currentUrl);
+  }
   if (currentUrl.searchParams.has("lang")) {
     currentUrl.searchParams.set("lang", getLang());
     history.replaceState(null, "", currentUrl);

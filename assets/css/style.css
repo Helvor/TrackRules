@@ -387,3 +387,12 @@ mark { background: var(--mark); color: inherit; border-radius: 6px; padding: 0 1
 }
 .lang-btn:hover { background: rgb(255 255 255 / 10%); }
 @media (max-width: 760px) { .lang-btn { margin-left: auto; } }
+
+/* Corrections identifiables sans la couleur ; cible tactile et focus visibles. */
+.choice-marker { margin-left: auto; font-size: .85rem; font-weight: 700; }
+.choice.correct .letter, .choice.wrong .letter { background: transparent; color: inherit; }
+.ref-link { min-height: 44px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+.searchbar { flex-wrap: wrap; }
+.searchbar select { min-height: 44px; max-width: 100%; }
