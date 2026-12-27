@@ -55,12 +55,33 @@ try {
   await page.locator("#r-g-jammeur-se").waitFor();
   await page.locator("#lang-btn").click();
   await page.locator("#r-g-jammer").waitFor();
+  const figureRoute = await page.evaluate(async () => {
+    const data = await (await fetch("data/rules.en.json")).json();
+    return data.chapters.find((c) => c.sections.some((s) => s.blocks.some((b) => b.type === "figure"))).id;
+  });
+  await page.goto(url + "#/regles/" + encodeURIComponent(figureRoute));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const zoom = page.locator("#chapter .zoom-toggle").first();
+  await zoom.waitFor();
+  await zoom.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await zoom.getAttribute("aria-expanded"), "true");
+  assert.ok(await zoom.evaluate((el) => {
+    const diagram = el.closest(".diagram");
+    return diagram.scrollWidth > diagram.clientWidth && document.documentElement.scrollWidth <= innerWidth + 1;
+  }), "Zoom overflows the diagram only, not the mobile page");
+  await page.keyboard.press("Enter");
+  assert.equal(await zoom.getAttribute("aria-expanded"), "false");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Collapsed diagram fits 320px");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto(url + "#/regles/%zz");
   await page.locator("h1").waitFor();
   await page.goto(url + "#/quiz?mode=train&n=2");
   await page.locator(".choice").first().waitFor();
   const wrong = await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem("rookierules:v2")).session;
+    const s = JSON.parse(localStorage.getItem("rookierules:v3")).session;
     return s.items[0].order.findIndex((i) => i !== 0);
   });
   await page.locator("#lang-btn").focus();

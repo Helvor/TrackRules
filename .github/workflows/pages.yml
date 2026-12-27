@@ -28,7 +28,7 @@ jobs:
       - name: Vérifier la conversion « tout au féminin »
         run: node tools/check_ecriture.mjs
       - name: Vérifier les sessions et le barème
-        run: node --test tools/check_sessions.mjs tools/check_rules.mjs
+        run: node --test tools/check_sessions.mjs tools/check_rules.mjs tools/check_progress.mjs
       - name: Installer Chromium de test
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.66.0

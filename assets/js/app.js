@@ -6,7 +6,7 @@ import * as prefs from "./prefs.js";
 import { getLang, setLang, t, translatePage } from "./i18n.js";
 import {
   EXAM, abandon, advance, answer, answered, createSession, finish, getBank, isActive, isRight,
-  loadQuestions, openDeadline, pick, restoreSession, score, selectAnswer, themeById, translateSession,
+  loadQuestions, openDeadline, pick, restoreSession, score, selectAnswer, themeById, translateSession, retakeQuestions,
 } from "./quiz.js";
 import {
   PARTS, chapterLabel, findById, getRules, loadRules, refLabel, renderChapter, renderFragment, resolve, search, matchingRanges, queryTerms, translatedAnchor,
@@ -83,6 +83,13 @@ function setTitle(title) {
   document.title = title ? `${title} · Track Rules` : "Track Rules";
 }
 
+// Les titres reçoivent le focus pour annoncer la nouvelle page, mais
+// seule une navigation clavier doit afficher un indicateur sur ce titre.
+document.addEventListener("pointerdown", () => document.documentElement.classList.add("pointer-nav"), true);
+document.addEventListener("keydown", (e) => {
+  if (!e.metaKey && !e.ctrlKey && !e.altKey) document.documentElement.classList.remove("pointer-nav");
+}, true);
+
 function focusMain() {
   window.scrollTo(0, 0);
   const heading = app.querySelector("h1, h2, .quiz[tabindex]");
@@ -98,8 +105,9 @@ function viewHome() {
   const active = isActive(session);
   const resume = active ? `
     <div class="card" id="resume-session">
-      <h2>${t(session.mode === "exam" ? "session.examActive" : "session.active")}</h2>
+      <h1>${t(session.mode === "exam" ? "session.examActive" : "session.active")}</h1>
       <p>${t("quiz.count", { i: session.index + 1, total: session.items.length })}</p>
+      ${progressBar(session.items.filter(answered).length, session.items.length)}
       ${session.mode === "exam" ? `<p>${t("session.examLock")}</p>` : ""}
       <div class="btn-row"><a class="btn primary" href="#/quiz">${t("session.resume")}</a>
         <button class="btn ghost" type="button" id="quit">${t("quiz.quit")}</button></div>
@@ -115,41 +123,47 @@ function viewHome() {
   const reviewIds = new Set(store.toReview());
   const review = bank.questions.filter((q) => reviewIds.has(q.id)).length;
   app.innerHTML = `
+    ${resume}
     <section class="hero">
-      <h1>${t("home.title")}</h1>
+      ${active ? `<h2 class="hero-title">${t("home.title")}</h2>` : `<h1>${t("home.title")}</h1>`}
       <p class="lead">${t("home.lead")}</p>
       <form class="search-hero" role="search" id="home-search">
         <input id="home-q" type="search" aria-label="${t("search.label")}" placeholder="${t("home.searchPlaceholder")}" autocomplete="off">
         <button class="btn primary" type="submit">${t("search.submit")}</button>
       </form>
     </section>
-    ${resume}
-    <div class="grid">
+    <div class="grid mode-grid">
       <a class="card mode-card featured" href="#/quiz?mode=train&n=20">
-        <h3>${t("home.quick")}</h3>
+        <span class="mode-picto" aria-hidden="true">⚡</span><span class="mode-label">${t("mode.recommended")}</span><h3>${t("home.quick")}</h3>
+        <p class="mode-meta">${t("mode.quickMeta")}</p>
         <p>${t("home.quickText")}</p>
       </a>
       <a class="card mode-card" href="#/examen">
-        <h3>${t("home.exam")}</h3>
+        <span class="mode-picto" aria-hidden="true">◴</span><h3>${t("home.exam")}</h3>
+        <p class="mode-meta">${t("mode.examMeta")}</p>
         <p>${t("home.examText", EXAM)}</p>
       </a>
       <a class="card mode-card" href="#/entrainement">
-        <h3>${t("home.themes")}</h3>
+        <span class="mode-picto" aria-hidden="true">◎</span><h3>${t("home.themes")}</h3>
+        <p class="mode-meta">${t("mode.themesMeta")}</p>
         <p>${t("home.themesText")}</p>
       </a>
       <a class="card mode-card" href="#/revisions">
-        <h3>${t("home.mistakes")}</h3>
+        <span class="mode-picto" aria-hidden="true">↻</span><h3>${t("home.mistakes")}</h3>
+        <p class="mode-meta">${t("mode.reviewMeta")}</p>
         <p>${review ? t("home.mistakesCount", { n: review }) : t("home.noMistakes")}</p>
       </a>
     </div>
 
     <h2>${t("home.progress")}</h2>
     <div class="card stats">
-      <div class="stat"><b>${s.seen}/${bank.questions.length}</b><span>${t("home.seen")}</span></div>
-      <div class="stat"><b>${s.rate === null ? "–" : percent(s.rate)}</b><span>${t("home.rate")}</span></div>
+      <div class="stat"><b>${s.seen}/${bank.questions.length}</b><span>${t("stats.coverage")}</span></div>
+      <div class="stat"><b>${s.rate === null ? "–" : percent(s.rate)}</b><span>${t("stats.accuracy")}</span></div>
+      <div class="stat"><b>${s.mastered}/${bank.questions.length}</b><span>${t("stats.mastery")}</span></div>
       <div class="stat"><b>${s.exams ? `${s.best}/${EXAM.size}` : "–"}</b><span>${t("home.best")}</span></div>
     </div>
 
+    <p class="muted small">${t("stats.explain")}</p>
     <h2>${t("home.themeList")}</h2>
     <div class="theme-list">${themeRows()}</div>
   `;
@@ -170,12 +184,17 @@ function themeRows() {
   const bank = getBank();
   return bank.themes.map((theme) => {
     const qs = bank.questions.filter((q) => q.theme === theme.id);
-    const rate = store.themeRate(qs);
-    const pct = rate === null ? 0 : Math.round(rate * 100);
+    const stats = store.summary(qs, EXAM.size);
+    const pct = stats.rate;
     return `<a class="card theme-row" href="#/quiz?mode=train&themes=${theme.id}&n=10">
       <span class="t">${esc(theme.label)}</span>
-      <span class="muted small">${t("themes.count", { n: qs.length })}${rate === null ? "" : ` · ${percent(pct)}`}</span>
-      <span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
+      <span class="muted small">${t("themes.count", { n: qs.length })}</span>
+      <span class="theme-metrics small">
+        <span>${t("stats.coverage")} <b>${stats.seen}/${qs.length}</b></span>
+        <span>${t("stats.accuracy")} <b>${pct === null ? "–" : percent(pct)}</b></span>
+        <span>${t("stats.mastery")} <b>${stats.mastered}/${qs.length}</b></span>
+      </span>
+      <span class="bar" aria-hidden="true"><i style="width:${stats.coverage}%"></i></span>
     </a>`;
   }).join("");
 }
@@ -251,6 +270,10 @@ function startSession(params) {
   const bank = getBank();
   const requested = params.get("mode");
   const mode = ["train", "exam", "review"].includes(requested) ? requested : "train";
+  if (params.has("retake")) {
+    if (session?.status !== "completed" || params.get("retake") !== session.id) return null;
+    return createSession({ mode: "review", questions: retakeQuestions(session, bank.questions) });
+  }
   let pool = bank.questions;
   let n = EXAM.size;
   if (mode === "exam") {
@@ -266,7 +289,7 @@ function startSession(params) {
     n = raw === "all" ? pool.length : Number(raw) || 20;
   }
   if (!pool.length) return null;
-  return createSession({ mode, questions: pick(pool, Math.min(n, pool.length)) });
+  return createSession({ mode, questions: pick(pool, Math.min(n, pool.length), { mode }) });
 }
 
 function viewQuiz(_parts, params) {
@@ -291,6 +314,30 @@ const LETTERS = ["A", "B", "C", "D"];
 
 const validIndex = (i, buttons) => Number.isInteger(i) && i >= 0 && i < buttons.length;
 
+function progressBar(value, total) {
+  return `<div class="progress-label"><span>${t("quiz.progress")}</span><span data-progress-number>${value}/${total}</span></div>
+    <progress class="progress" aria-label="${t("quiz.progress")}" value="${value}" max="${total}"></progress>`;
+}
+function refreshProgress(s) {
+  const count = s.items.filter(answered).length;
+  app.querySelector("progress.progress").value = count;
+  app.querySelector("[data-progress-number]").textContent = count + "/" + s.items.length;
+  const badge = app.querySelector("[data-score]");
+  if (badge) badge.textContent = score(s) + " ✓";
+}
+function diagram(src, alt) {
+  return `<div class="diagram" tabindex="0" role="group" aria-label="${esc(alt)}"><button class="btn ghost zoom-toggle" type="button" aria-expanded="false">${t("quiz.zoom")}</button><img src="${esc(src)}" alt="${esc(alt)}"></div>`;
+}
+function reportLink(item) {
+  const id = item.fallback.id;
+  const ref = item.q.ref;
+  const url = "https://github.com/Helvor/TrackRules/issues/new?" + new URLSearchParams({
+    title: "Question " + id + " (" + ref + ")",
+    body: "Question ID: " + id + "\nRule/reference: " + ref + "\nLanguage: " + getLang() + "\n\n",
+  });
+  return `<p class="small report"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${t("quiz.report")} (${esc(id)} · ${esc(ref)}) ↗</a></p>`;
+}
+
 function renderQuestion(resumeExisting = false) {
   stopTimer();
   const s = session;
@@ -308,12 +355,14 @@ function renderQuestion(resumeExisting = false) {
         <span class="count">${t("quiz.count", { i: s.index + 1, total })}</span>
         <span class="badge">${esc(theme?.label ?? item.q.theme)}</span>
         <span class="grow"></span>
-        ${exam && !done ? `<span class="timer" id="timer" aria-live="off"></span>` : exam ? "" : `<span class="badge accent">${score(s)} ✓</span>`}
+        ${exam && !done ? `<span class="timer" id="timer" aria-live="off"></span>` : exam ? "" : `<span class="badge accent" data-score>${score(s)} ✓</span>`}
       </div>
-      <div class="progress" aria-hidden="true"><i style="width:${(s.index / total) * 100}%"></i></div>
+      ${progressBar(s.items.filter(answered).length, total)}
+      ${exam && !done ? `<progress id="timer-gauge" class="timer-gauge" max="${EXAM.seconds}" value="${EXAM.seconds}" aria-label="${t("quiz.timeLeft")}"></progress><p id="timer-warning" role="status" class="timer-warning"></p>` : ""}
+      <p class="muted small">${t(exam ? "quiz.examInstruction" : "quiz.trainInstruction")}</p>
       ${getLang() === "en" && !getBank().questions.some((q) => q.id === item.q.id) ? `<p class="muted small">${t("session.frenchSource")}</p>` : ""}
       <p class="question" id="q-text">${esc(item.q.q)}</p>
-      ${item.q.img ? `<div class="qimg"><img src="${esc(item.q.img)}" alt="${t("quiz.image")}"></div>` : ""}
+      ${item.q.img ? `<div class="qimg">${diagram(item.q.img, t("quiz.image"))}</div>` : ""}
       <ul class="choices" role="list" aria-labelledby="q-text">
         ${item.choices.map((c, i) => `<li><button class="choice${exam && s.selection === i ? " selected" : ""}" type="button" data-i="${i}" ${exam ? `aria-pressed="${s.selection === i}"` : ""} ${done && exam ? "disabled" : ""}><span class="letter">${LETTERS[i]}</span><span>${esc(c)}</span></button></li>`).join("")}
       </ul>
@@ -341,6 +390,7 @@ function renderQuestion(resumeExisting = false) {
       return;
     }
     if (!answer(s, i)) return restoreAndRoute();
+    refreshProgress(s);
     showCorrection(item, buttons);
     nextBtn.disabled = false;
     nextBtn.focus();
@@ -396,7 +446,7 @@ function showCorrection(item, buttons) {
   });
   const ok = isRight(item);
   // En cas de bonne réponse, l'explication est repliée pour enchaîner plus vite.
-  const explanation = `<p>${esc(item.q.why)}</p>${refButton(item.q.ref)}`;
+  const explanation = `<p>${esc(item.q.why)}</p>${refButton(item.q.ref)}${reportLink(item)}`;
   const feedback = document.getElementById("feedback");
   feedback.innerHTML = `
     <div class="card feedback ${ok ? "ok" : "ko"}">
@@ -423,11 +473,16 @@ function bindRefButtons(root) {
 
 function startTimer(s, next) {
   const el = document.getElementById("timer");
+  const gauge = document.getElementById("timer-gauge");
+  const warning = document.getElementById("timer-warning");
   const tick = () => {
     if (document.hidden || s !== session) return;
     const left = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
     el.textContent = t("quiz.timer", { left });
     el.classList.toggle("low", left <= 5);
+    gauge.value = left;
+    gauge.classList.toggle("low", left <= 5);
+    if (left <= 5 && !warning.textContent) warning.textContent = t("quiz.warning");
     if (left === 0) next();
   };
   timer = setInterval(tick, 250);
@@ -465,7 +520,14 @@ function viewResults() {
   const exam = s.mode === "exam";
   const passed = exam ? pts >= EXAM.pass : pts / total >= 0.85;
   const available = new Set(getBank().questions.map((q) => q.id));
-  const wrongIds = s.items.filter((it) => !isRight(it) && available.has(it.q.id)).length;
+  const wrongIds = retakeQuestions(s, getBank().questions).length;
+  const themes = new Map();
+  for (const item of s.items) {
+    const row = themes.get(item.q.theme) || { right: 0, total: 0 };
+    row.total++;
+    if (isRight(item)) row.right++;
+    themes.set(item.q.theme, row);
+  }
   app.innerHTML = `
     <div class="quiz">
       <div class="card score-box ${passed ? "pass" : "fail"}">
@@ -474,11 +536,15 @@ function viewResults() {
         <p class="muted">${exam ? t("results.needed", EXAM) : t("results.rate", { pct: Math.round((pts / total) * 100) })}</p>
         <div class="btn-row" style="justify-content:center">
           <a class="btn primary" href="${exam ? "#/quiz?mode=exam" : "#/quiz?mode=train&n=20"}">${exam ? t("results.newExam") : t("results.newSeries")}</a>
-          ${wrongIds ? `<a class="btn" href="#/quiz?mode=review">${t("results.reviewMistakes")}</a>` : ""}
+          ${wrongIds ? `<a class="btn" href="#/quiz?mode=review&retake=${encodeURIComponent(s.id)}">${t("results.reviewMistakes")} (${wrongIds})</a>` : ""}
           <a class="btn ghost" href="#/">${t("results.home")}</a>
         </div>
       </div>
+      <h2>${t("results.topics")}</h2>
+      <div class="theme-list result-topics">${[...themes].map(([id, row]) => `<div class="card theme-row"><span>${esc(themeById(id)?.label || id)}</span><b>${row.right}/${row.total}</b><span class="bar" aria-hidden="true"><i style="width:${row.right / row.total * 100}%"></i></span></div>`).join("")}</div>
       <h2>${t("results.correction")}</h2>
+      <label class="filter-errors"><input type="checkbox" id="only-wrong"> ${t("results.onlyWrong")}</label>
+      <p id="no-wrong" role="status" hidden>${t("results.noWrong")}</p>
       <ol class="review-list">
         ${s.items.map((it, i) => {
           const ok = isRight(it);
@@ -488,12 +554,16 @@ function viewResults() {
             <p class="q">${i + 1}. ${esc(it.q.q)}</p>
             ${ok ? `<p class="ans-ok">✓ ${esc(it.q.a)}</p>` : `<p class="ans-ko">✗ ${t("results.yourAnswer")} ${esc(mine)}</p><p class="ans-ok">✓ ${esc(it.q.a)}</p>`}
             <p class="muted small">${esc(it.q.why)}</p>
-            ${refButton(it.q.ref)}
+            ${refButton(it.q.ref)}${reportLink(it)}
           </li>`;
         }).join("")}
       </ol>
     </div>`;
   bindRefButtons(app);
+  document.getElementById("only-wrong").addEventListener("change", (e) => {
+    for (const item of app.querySelectorAll(".review-item.ok")) item.hidden = e.target.checked;
+    document.getElementById("no-wrong").hidden = !e.target.checked || s.items.some((it) => !isRight(it));
+  });
   focusMain();
 }
 
@@ -502,8 +572,8 @@ function viewResults() {
 function viewReview() {
   setTitle(t("review.pageTitle"));
   const bank = getBank();
-  const ids = new Set(store.toReview());
-  const list = bank.questions.filter((q) => ids.has(q.id));
+  const byId = new Map(bank.questions.map((q) => [q.id, q]));
+  const list = store.toReview().map((id) => byId.get(id)).filter(Boolean);
   app.innerHTML = `
     <h1>${t("review.title")}</h1>
     <p class="lead">${t("review.lead")}</p>
@@ -511,11 +581,14 @@ function viewReview() {
       <div class="btn-row"><a class="btn primary" href="#/quiz?mode=review">${t("review.start", { n: list.length })}</a></div>
       <h2>${t("review.todo")}</h2>
       <ul class="review-list">
-        ${list.map((q) => `<li class="card review-item ko"><p class="q">${esc(q.q)}</p>${refButton(q.ref)}</li>`).join("")}
+        ${list.map((q) => {
+          const info = store.reviewInfo(q.id);
+          return `<li class="card review-item ${info.missed ? "ko" : "due"}"><p class="small ${info.missed ? "ans-ko" : "muted"}">${t(info.missed ? "review.missed" : "review.due")} ${info.errors ? " · " + t("review.errorCount", { n: info.errors }) : ""}</p><p class="q">${esc(q.q)}</p>${refButton(q.ref)}</li>`;
+        }).join("")}
       </ul>` : `<div class="card"><p>${t("review.empty")}</p></div>`}
     <h2>${t("review.progress")}</h2>
     <div class="theme-list">${themeRows()}</div>
-    <div class="btn-row"><button class="btn ghost" type="button" id="reset">${t("review.reset")}</button></div>
+    <div class="btn-row"><a class="btn" href="#/reglages">${t("settings.data")}</a><button class="btn ghost" type="button" id="reset">${t("review.reset")}</button></div>
     <p class="muted small">${t("review.local")}</p>`;
   bindRefButtons(app);
   document.getElementById("reset").addEventListener("click", () => {
@@ -691,6 +764,16 @@ function highlight(root, words) {
   }
 }
 
+// Diagrammes : agrandissement dans une zone défilable, sans nouveau dialogue.
+document.addEventListener("click", (e) => {
+  const button = e.target.closest(".zoom-toggle");
+  if (!button) return;
+  const expanded = button.getAttribute("aria-expanded") !== "true";
+  button.setAttribute("aria-expanded", String(expanded));
+  button.textContent = t(expanded ? "quiz.zoomClose" : "quiz.zoom");
+  button.closest(".diagram").classList.toggle("zoomed", expanded);
+});
+
 // ---------- Feuille « voir la règle » ----------
 
 let returnFocus = null;
@@ -785,7 +868,51 @@ function viewSettings() {
       </fieldset>
       <p class="small"><span class="muted">Exemple :</span> <span id="ecriture-example"></span></p>
       <p class="muted small">S’applique aux questions, aux explications et au texte des règles. Le réglage est enregistré dans ce navigateur.</p>
-    </form>`;
+    </form>
+    <section class="card settings-section">
+      <h2>${t("settings.font")}</h2>
+      <div class="chips" id="text-size">
+        ${["normal", "large", "xlarge"].map((size) => `<label class="chip"><input type="radio" name="text-size" value="${size}" ${(prefs.get("textSize") || "normal") === size ? "checked" : ""}><span>${t("settings." + size)}</span></label>`).join("")}
+      </div>
+    </section>
+    <section class="card settings-section">
+      <h2>${t("settings.data")}</h2>
+      <p class="muted small">${t("settings.backupNote")}</p>
+      <div class="btn-row"><button class="btn" type="button" id="export-progress">${t("settings.export")}</button></div>
+      <label class="import-label" for="import-progress">${t("settings.import")}</label>
+      ${isActive(session) ? `<p class="muted small">${t("settings.importActive")}</p>` : ""}
+      <input id="import-progress" type="file" accept=".json,application/json" ${isActive(session) ? "disabled" : ""}>
+      <p id="backup-status" role="status"></p>
+    </section>`;
+  document.getElementById("text-size").addEventListener("change", (e) => {
+    prefs.set("textSize", e.target.value);
+    prefs.applyTextSize();
+  });
+  const status = document.getElementById("backup-status");
+  document.getElementById("export-progress").addEventListener("click", () => {
+    try {
+      const blob = new Blob([store.exportProgress()], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "trackrules-progress.json"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { status.textContent = t("settings.exportError"); }
+  });
+  document.getElementById("import-progress").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    const snapshot = store.resetSnapshot();
+    const allowed = new Set(getBank().questions.map((q) => q.id));
+    try {
+      if (file.size > 1024 * 1024) throw Error("Oversized backup");
+      const data = store.parseProgress(await file.text(), allowed, EXAM.size);
+      if (!confirm(t("settings.importConfirm"))) return;
+      if (!store.importProgress(data, snapshot, allowed, EXAM.size)) throw Error("Import refused");
+      session = restoreSession();
+      status.textContent = t("settings.importOK");
+    } catch { status.textContent = t("settings.importError"); }
+  });
   const form = document.getElementById("settings-form");
   const example = document.getElementById("ecriture-example");
   const preview = () => {
@@ -866,6 +993,7 @@ document.getElementById("lang-btn").addEventListener("click", switchLang);
 // ---------- Démarrage ----------
 
 async function boot() {
+  prefs.applyTextSize();
   translatePage();
   updateLangButton();
   try {

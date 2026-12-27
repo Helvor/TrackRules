@@ -1,7 +1,7 @@
 // Moteur de quiz : tirage des questions, mélange des réponses, correction.
 import { shuffle } from "./util.js";
 import { dataFile } from "./i18n.js";
-import { answerOf, clearInvalidSession, putSession, savedSession } from "./store.js";
+import { answerOf, clearInvalidSession, putSession, savedSession, reload, reviewInfo, reviewOrder } from "./store.js";
 import { adapt } from "./prefs.js";
 
 export const EXAM = { size: 20, seconds: 30, pass: 17 };
@@ -28,10 +28,30 @@ export function themeById(id) {
   return bank.themes.find((t) => t.id === id);
 }
 
-// Tirage aléatoire en privilégiant les questions jamais vues, puis les moins vues.
-export function pick(pool, n) {
-  const ranked = shuffle(pool).sort((a, b) => (answerOf(a.id)?.seen ?? 0) - (answerOf(b.id)?.seen ?? 0));
-  return shuffle(ranked.slice(0, n));
+// Examen blanc : tirage uniforme, non influencé par la progression personnelle.
+// Entraînement : priorité aux erreurs et rappels dus, puis aux questions inédites.
+export function pick(pool, n, { mode = "train", now = Date.now() } = {}) {
+  const randomized = shuffle(pool);
+  if (mode === "exam") return randomized.slice(0, n);
+  reload();
+  const priority = (q) => reviewInfo(q.id, now).due ? 0 : answerOf(q.id)?.seen ? 2 : 1;
+  randomized.sort((a, b) => {
+    const pa = priority(a), pb = priority(b);
+    return pa - pb || (pa === 0 ? reviewOrder(a.id, b.id, now)
+      : (answerOf(a.id)?.seen ?? 0) - (answerOf(b.id)?.seen ?? 0));
+  });
+  const selected = randomized.slice(0, n);
+  return mode === "review" ? selected : shuffle(selected);
+}
+
+// Refaire exclusivement les erreurs du dernier résultat, jamais les erreurs
+// d'autres sessions. a15 peut conserver son texte FR si la session a changé de langue.
+export function retakeQuestions(session, pool) {
+  if (session?.status !== "completed") return [];
+  const byId = new Map(pool.map((q) => [q.id, q]));
+  return session.items.filter((item) => !isRight(item))
+    .map((item) => byId.get(item.fallback.id) ?? (item.fallback.id === "a15" ? item.fallback : null))
+    .filter(Boolean);
 }
 
 const validChoice = (i) => Number.isInteger(i) && i >= 0 && i < 4;

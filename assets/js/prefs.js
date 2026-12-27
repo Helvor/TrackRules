@@ -25,6 +25,11 @@ function load() {
 
 let prefs = load();
 
+export function applyTextSize() {
+  const size = ["normal", "large", "xlarge"].includes(prefs.textSize) ? prefs.textSize : "normal";
+  document.documentElement.dataset.textSize = size;
+}
+
 export function get(name) {
   return prefs[name];
 }

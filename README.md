@@ -99,3 +99,11 @@ Le texte des règles et les schémas sont © 2025 Women's Flat Track Derby Assoc
 Track Rules est un outil d'entraînement non officiel, sans lien avec la WFTDA. Les questions ne sont pas officielles : en cas de doute, le texte des règles fait foi.
 
 Polices embarquées (dans `assets/fonts/`, pour fonctionner hors ligne) : [Big Shoulders Display](https://github.com/xotypeco/big_shoulders) pour les titres et [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) pour le texte, toutes deux sous licence SIL Open Font License 1.1 (voir `licenses/`).
+
+### Progression et révisions intelligentes
+
+- Couverture : proportion de questions déjà abordées. Précision : proportion de réponses justes sur l’ensemble des tentatives. Maîtrise : trois réussites espacées consécutives ou plus ; une erreur réinitialise cet indicateur.
+- Les erreurs sont à revoir immédiatement ; les réussites prévoient un rappel après 1, 3, 7, 14 puis 30 jours. Une bonne réponse avant l’échéance compte pour la précision mais ne rallonge pas l’intervalle. Les erreurs fréquentes et rappels dus sont prioritaires en entraînement, jamais en examen blanc (tirage uniforme).
+- Les résultats d'une série permettent de reprendre exclusivement ses erreurs, même en cas de changement de langue pour la question française a15. Un examen abandonné ne compte pas.
+- La progression locale v2 est migrée une seule fois vers v3 en conservant la session, les compteurs et les résultats. Les anciennes clés ne sont pas modifiées. Dans Réglages, on peut exporter une sauvegarde JSON (hors session et préférences) puis l'importer après confirmation, uniquement sans session active. L'import n'envoie rien sur un serveur.
+- Les figures peuvent être agrandies au clavier ou au toucher. La taille du texte se règle dans Réglages. Le lien de signalement prépare un formulaire GitHub avec l'identifiant et la référence de la question, sans envoi automatique.

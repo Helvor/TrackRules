@@ -390,10 +390,94 @@ mark { background: var(--mark); color: inherit; border-radius: 6px; padding: 0 1
 @media (max-width: 760px) { .lang-btn { margin-left: auto; } }
 
 /* Corrections identifiables sans la couleur ; cible tactile et focus visibles. */
-.choice-marker { margin-left: auto; font-size: .85rem; font-weight: 700; }
-.choice.correct .letter, .choice.wrong .letter { background: transparent; color: inherit; }
+.choice-marker { grid-column: 2; justify-self: start; font-size: .85rem; font-weight: 700; }
+.choice.correct .letter, .choice.wrong .letter { background: transparent; color: var(--text); }
 .ref-link { min-height: 44px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
 .searchbar { flex-wrap: wrap; }
 .searchbar select { min-height: 44px; max-width: 100%; }
+
+/* Lot 3 : confort de lecture, progression et actions. */
+:root[data-text-size="large"] { font-size: 112.5%; }
+:root[data-text-size="xlarge"] { font-size: 125%; }
+body { font-size: 1.0625rem; }
+.hero h1 { max-width: 20ch; }
+#resume-session { border: 2px solid var(--hi); margin-bottom: 20px; }
+#resume-session h1 { font-size: clamp(1.9rem, 6vw, 2.5rem); margin-top: 0; }
+.hero .hero-title { margin: 0; }
+.mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mode-card { position: relative; min-width: 0; }
+.mode-card .mode-picto { font-size: 1.6rem; font-weight: 700; line-height: 1; }
+.mode-card .mode-label { align-self: flex-start; font-size: .75rem; font-weight: 700; border: 1px solid currentColor; padding: 2px 6px; border-radius: 6px; }
+.mode-card .mode-meta { font-weight: 700; color: var(--accent-strong); }
+.mode-card.featured .mode-meta { color: var(--on-hi); }
+.mode-card.featured:hover { filter: none; box-shadow: inset 0 0 0 3px var(--on-hi); }
+.theme-metrics { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .3rem 1rem; color: var(--muted); }
+.theme-metrics b { color: var(--text); }
+.progress-label { display: flex; justify-content: space-between; gap: .5rem; font-size: .875rem; color: var(--muted); }
+progress.progress, progress.timer-gauge { display: block; width: 100%; border: 0; appearance: none; background: var(--surface-2); color: var(--hi); }
+progress.timer-gauge { height: 8px; border-radius: 99px; overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--surface-2); }
+progress::-webkit-progress-value { background: var(--hi); }
+progress::-moz-progress-bar { background: var(--hi); }
+progress.timer-gauge.low::-webkit-progress-value { background: var(--ko); }
+progress.timer-gauge.low::-moz-progress-bar { background: var(--ko); }
+.timer-warning { min-height: 1.5em; margin: .25rem 0; color: var(--ko); font-weight: 700; }
+.filter-errors { display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
+.filter-errors input { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
+.review-item[hidden] { display: none; }
+.review-item.due { border-left-color: var(--warn); }
+.result-topics .theme-row { padding: .6rem .8rem; }
+.diagram { min-width: 0; max-width: 100%; overflow: auto; text-align: center; }
+.diagram img { display: block; margin-inline: auto; max-width: 100%; height: auto; }
+.diagram.zoomed img { width: max(100%, 900px); max-width: none; max-height: none; }
+.zoom-toggle { margin-bottom: .5rem; background: var(--surface); color: var(--text); position: sticky; left: 0; white-space: normal; }
+.settings-section { margin-top: 16px; }
+.settings-section h2 { margin-top: 0; }
+.import-label { display: block; margin-top: 1rem; font-weight: 700; }
+#import-progress { max-width: 100%; font: inherit; }
+.rules-layout > * { min-width: 0; }
+.rules-text table { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .mode-grid { grid-template-columns: 1fr; }
+  .quiz-top { flex-wrap: wrap; gap: 6px; }
+  .quiz-top .grow { display: none; }
+  .quiz-actions { flex-wrap: wrap; }
+  .quiz-actions .btn { flex: 1; min-width: 0; white-space: normal; padding-inline: 8px; }
+  .searchbar, .search-hero { flex-wrap: wrap; }
+  .searchbar input, .search-hero input { flex-basis: 100%; }
+  .topbar { gap: 8px; padding-inline: 8px; }
+  .brand { gap: 6px; font-size: 1.4rem; }
+  .brand img { width: 24px; height: 24px; }
+}
+@media (max-width: 360px) {
+  .mainnav a { min-width: 0; overflow-wrap: anywhere; font-size: .65rem; letter-spacing: 0; padding-inline: 0; }
+  .choice { grid-template-columns: 28px minmax(0,1fr); gap: 8px; padding-inline: 8px; }
+  .choice .letter { width: 28px; height: 28px; }
+  .choice span { overflow-wrap: anywhere; }
+  .brand { font-size: 1.15rem; }
+}
+
+@media (min-width: 761px) and (max-width: 1100px) {
+  .topbar { flex-wrap: wrap; gap: 8px; }
+  .mainnav { order: 4; flex: 1 1 100%; justify-content: center; margin-left: 0; flex-wrap: wrap; }
+  .settings-link { margin-left: auto; }
+  .rules-text [id^="r-"] { scroll-margin-top: 144px; }
+  .toc { top: 144px; }
+}
+@media (min-width: 1101px) {
+  :root[data-text-size="xlarge"] .mainnav a { font-size: .95rem; padding-inline: 8px; }
+}
+
+/* Les titres focalisés annoncent la navigation sans encadrer la page en carré.
+   Au clavier, le soulignement est un repère de focus visible et contrasté. */
+#app :is(h1, h2, h3, h4)[tabindex="-1"]:focus,
+#app .quiz[tabindex="-1"]:focus { outline: none; }
+html:not(.pointer-nav) #app :is(h1, h2, h3, h4)[tabindex="-1"]:focus-visible,
+html:not(.pointer-nav) #app .quiz[tabindex="-1"]:focus-visible .question {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: .14em;
+  text-underline-offset: .15em;
+}

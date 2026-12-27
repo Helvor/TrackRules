@@ -226,7 +226,7 @@ function renderBlocks(blocks, { from = 0, to = blocks.length, section = null } =
         html += `<li${id}>${inline(b.text)}</li>`;
         break;
       case "figure":
-        html += `<figure${id}><img src="${esc(b.src)}" alt="${esc(b.alt)}" loading="lazy">${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}</figure>`;
+        html += `<figure${id}><div class="diagram" tabindex="0" role="group" aria-label="${esc(b.alt)}"><button class="btn ghost zoom-toggle" type="button" aria-expanded="false">${t("quiz.zoom")}</button><img src="${esc(b.src)}" alt="${esc(b.alt)}" loading="lazy"></div>${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}</figure>`;
         break;
       case "table":
         html += `<table${id}>${b.head.length ? `<thead><tr>${b.head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>` : ""}<tbody>${b.rows
