@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour l'utiliser hors ligne.
-// Les fichiers sont servis « réseau d'abord » : changer VERSION n'est utile que pour purger l'ancien cache.
-const VERSION = "trackrules-v6";
+// Le build Pages remplace la version de développement par le SHA du commit.
+const VERSION = "dev";
 
 const PRECACHE = [
   "./",
@@ -47,31 +47,39 @@ const PRECACHE = [
   "assets/figures/en/c-gameplay-pack-stretch.png",
 ];
 
+const PREFIX = "trackrules:" + self.registration.scope + ":";
+const CACHE = PREFIX + VERSION;
+const assets = new Set(PRECACHE.map((path) => new URL(path, self.registration.scope).href));
+const shell = new URL("index.html", self.registration.scope).href;
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  // Cache complet, sans remplacer la version active avant la fermeture de ses onglets.
+  event.waitUntil(caches.open(CACHE).then((cache) =>
+    cache.addAll(PRECACHE.map((path) => new Request(new URL(path, self.registration.scope), { cache: "reload" })) )));
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
 
-// Réseau d'abord (pour avoir les dernières règles et questions), cache en secours hors ligne.
 self.addEventListener("fetch", (event) => {
-  const { request } = event;
-  if (request.method !== "GET" || new URL(request.url).origin !== location.origin) return;
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(VERSION).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(request, { ignoreSearch: true }).then((hit) => hit || caches.match("index.html"))),
-  );
+  const request = event.request;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (!url.href.startsWith(self.registration.scope)) return;
+  url.search = "";
+  url.hash = "";
+  const canonical = url.href;
+  if (request.mode === "navigate") {
+    if (canonical !== self.registration.scope && canonical !== shell) return;
+    event.respondWith(caches.open(CACHE).then(async (cache) => await cache.match(shell) || fetch(request)));
+  } else if (assets.has(canonical)) {
+    // Une seule version du shell et de ses modules. Les ressources inconnues
+    // passent au réseau normalement, jamais au document HTML de secours.
+    event.respondWith(caches.open(CACHE).then(async (cache) => await cache.match(canonical) || fetch(request)));
+  }
 });

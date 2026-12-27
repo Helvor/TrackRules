@@ -12,6 +12,7 @@
 Code de sortie non nul en cas d'erreur (utilisé par la GitHub Action).
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -60,9 +61,29 @@ def main():
     errors = []
     banks = {lang: check(lang, suffix, errors) for lang, suffix in LANGS.items()}
     fr_ids = {q["id"] for q in banks["fr"]["questions"]}
+    en_ids = {q["id"] for q in banks["en"]["questions"]}
+    # a15 cite « Habituel » (g-habituel), absent du glossaire anglais officiel
+    # de janvier 2025. Ne pas inventer une définition ni une référence anglaise.
+    if fr_ids - en_ids != {"a15"}:
+        errors.append(f"[en] différences d’identifiants inattendues : {fr_ids - en_ids}")
     for q in banks["en"]["questions"]:
         if q["id"] not in fr_ids:
             errors.append(f"[en] {q['id']} : identifiant absent de la version française")
+    # Contrôle des correspondances déclarées : une ancre traduite ne doit pas
+    # pointer vers un terme absent. Les termes sans équivalent restent distincts.
+    glossary = {}
+    for lang, suffix in LANGS.items():
+        doc = json.loads((ROOT / "data" / f"rules{suffix}.json").read_text(encoding="utf-8"))
+        glossary[lang] = {
+            block["id"] for chapter in doc["chapters"] for section in chapter["sections"]
+            for block in section["blocks"] if block["type"] == "term"
+        }
+    mapping = re.findall(r'\["(g-[a-z0-9-]+)", "(g-[a-z0-9-]+)"\]', (ROOT / "assets/js/rules.js").read_text(encoding="utf-8"))
+    if not mapping or any(len({pair[j] for pair in mapping}) != len(mapping) for j in (0, 1)):
+        errors.append("Correspondances de glossaire absentes ou ambiguës")
+    for fr, en in mapping:
+        if fr not in glossary["fr"] or en not in glossary["en"]:
+            errors.append(f"Correspondance de glossaire introuvable : {fr} / {en}")
     if {t["id"] for t in banks["fr"]["themes"]} != {t["id"] for t in banks["en"]["themes"]}:
         errors.append("[en] les thèmes ne correspondent pas à ceux de la version française")
     sw = (ROOT / "sw.js").read_text(encoding="utf-8")

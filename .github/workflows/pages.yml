@@ -28,18 +28,17 @@ jobs:
       - name: Vérifier la conversion « tout au féminin »
         run: node tools/check_ecriture.mjs
       - name: Vérifier les sessions et le barème
-        run: node --test tools/check_sessions.mjs
+        run: node --test tools/check_sessions.mjs tools/check_rules.mjs
       - name: Installer Chromium de test
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.66.0
           npx playwright install --with-deps chromium
+      - name: Préparer le site
+        run: node tools/build_site.mjs
       - name: Tester reprise de session, chrono et examen en navigateur
         run: node tools/check_sessions_browser.mjs
-      - name: Préparer le site
-        run: |
-          mkdir _site
-          cp -r index.html sw.js manifest.webmanifest assets data _site/
-          touch _site/.nojekyll
+      - name: Tester recherche, accessibilité et usage hors ligne
+        run: TRACKRULES_BUILD_DIR=_site node tools/check_rules_browser.mjs
       - if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
       - if: github.event_name != 'pull_request'
