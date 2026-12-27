@@ -104,7 +104,8 @@ function viewHome() {
   }
   const bank = getBank();
   const s = store.summary(bank.questions, EXAM.size);
-  const review = store.toReview().length;
+  const reviewIds = new Set(store.toReview());
+  const review = bank.questions.filter((q) => reviewIds.has(q.id)).length;
   app.innerHTML = `
     <section class="hero">
       <h1>${t("home.title")}</h1>
@@ -394,6 +395,7 @@ function showCorrection(item, buttons) {
 }
 
 function refButton(ref) {
+  if (!resolve(ref)) return `<span class="muted small">${t("session.refUnavailable")}</span>`;
   return `<button class="ref-link" type="button" data-ref="${esc(ref)}">${esc(refLabel(ref))} →</button>`;
 }
 
@@ -444,7 +446,8 @@ function viewResults() {
   const pts = score(s);
   const exam = s.mode === "exam";
   const passed = exam ? pts >= EXAM.pass : pts / total >= 0.85;
-  const wrongIds = s.items.filter((it) => !isRight(it)).length;
+  const available = new Set(getBank().questions.map((q) => q.id));
+  const wrongIds = s.items.filter((it) => !isRight(it) && available.has(it.q.id)).length;
   app.innerHTML = `
     <div class="quiz">
       <div class="card score-box ${passed ? "pass" : "fail"}">
@@ -497,8 +500,12 @@ function viewReview() {
     <p class="muted small">${t("review.local")}</p>`;
   bindRefButtons(app);
   document.getElementById("reset").addEventListener("click", () => {
+    const snapshot = store.resetSnapshot();
     if (confirm(t("review.resetConfirm"))) {
-      store.reset();
+      if (!store.reset(snapshot)) {
+        alert(t("session.resetChanged"));
+        return restoreAndRoute();
+      }
       session = null;
       route();
     }
@@ -789,6 +796,12 @@ async function switchLang() {
     return;
   } finally {
     button.disabled = false;
+  }
+  // Un changement explicite prime sur le paramètre de langue d’arrivée.
+  const currentUrl = new URL(location.href);
+  if (currentUrl.searchParams.has("lang")) {
+    currentUrl.searchParams.set("lang", getLang());
+    history.replaceState(null, "", currentUrl);
   }
   translateSession(session);
   translatePage();

@@ -122,3 +122,29 @@ test("corrupt saved session never discards legacy progress", async () => {
   assert.equal(store.answerOf(q.id).seen, 1);
   assert.equal(Boolean(quiz.createSession({ mode: "train", questions: [q] })), true);
 });
+
+test("one-time legacy migration protects sessions and keeps historical scores", async () => {
+  const all = await setup();
+  const legacy = { history: [{ mode: "exam", score: 18, total: EXAM.size }, { mode: "exam", score: 19, total: 19 }],
+    answers: { [all[0].id]: { seen: 1, right: 1, last: true } } };
+  memory.clear();
+  memory.set("rookierules:v1", JSON.stringify(legacy));
+  store.reload();
+  const s = quiz.createSession({ mode: "exam", questions: all.slice(0, EXAM.size) });
+  memory.set("rookierules:v1", JSON.stringify({ answers: {}, history: [] }));
+  store.reload();
+  assert.equal(quiz.restoreSession().id, s.id);
+  assert.equal(store.summary(all, EXAM.size).best, 18);
+  assert.equal(store.answerOf(all[0].id).seen, 1);
+  assert.deepEqual(JSON.parse(memory.get("rookierules:v1")), { answers: {}, history: [] });
+});
+
+test("a stale reset cannot delete a new exam", async () => {
+  const all = await setup();
+  const confirmation = store.resetSnapshot();
+  const s = quiz.createSession({ mode: "exam", questions: all.slice(0, EXAM.size) });
+  assert.equal(store.reset(confirmation), false);
+  assert.equal(quiz.restoreSession().id, s.id);
+  assert.equal(store.reset(store.resetSnapshot()), true);
+  assert.equal(quiz.restoreSession(), null);
+});

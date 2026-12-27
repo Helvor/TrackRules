@@ -111,6 +111,8 @@ const STRINGS = {
     "session.resume": "Reprendre",
     "session.alreadyActive": "Tu reprends la session en cours. Termine-la ou abandonne-la avant d’en démarrer une autre.",
     "session.examLock": "Les règles sont bloquées jusqu’à la fin ou à l’abandon. Le chrono de la question affichée continue même si tu quittes l’onglet.",
+    "session.refUnavailable": "Règle indisponible dans cette langue.",
+    "session.resetChanged": "La progression a changé dans un autre onglet. Rien n’a été effacé.",
     "session.quitExam": "Abandonner l’examen ? Il ne comptera pas dans tes résultats ni tes statistiques.",
 
     "quiz.title": "Quiz",
@@ -273,6 +275,8 @@ const STRINGS = {
     "session.resume": "Resume",
     "session.alreadyActive": "You are resuming the current session. Finish or abandon it before starting another.",
     "session.examLock": "Rules are unavailable until you finish or abandon the exam. The current question’s timer keeps running even if you leave the tab.",
+    "session.refUnavailable": "Rule unavailable in this language.",
+    "session.resetChanged": "Progress changed in another tab. Nothing was cleared.",
     "session.quitExam": "Abandon the exam? It will not count towards your results or stats.",
 
     "quiz.title": "Quiz",

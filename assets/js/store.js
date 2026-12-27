@@ -1,19 +1,36 @@
 // Progression et session enregistrées ensemble dans le navigateur, rien n'est envoyé ailleurs.
-export const PROGRESS_KEY = "rookierules:v1";
+export const PROGRESS_KEY = "rookierules:v2";
+const LEGACY_KEY = "rookierules:v1";
 const empty = () => ({ answers: {}, history: [], session: null });
 
-function load() {
+function decode(raw) {
   try {
-    const data = JSON.parse(localStorage.getItem(PROGRESS_KEY));
+    const data = JSON.parse(raw);
     if (data && typeof data === "object") return {
       answers: data.answers && typeof data.answers === "object" ? data.answers : {},
       history: Array.isArray(data.history) ? data.history : [],
       session: data.session ?? null,
     };
   } catch {
-    // stockage indisponible ou corrompu
+    // stockage corrompu
   }
   return empty();
+}
+
+function load() {
+  try {
+    const current = localStorage.getItem(PROGRESS_KEY);
+    if (current !== null) return decode(current);
+    // Migration unique. Ne jamais réécrire v1 : un ancien onglet peut encore
+    // l'utiliser, mais ne peut plus écraser une session de la nouvelle version.
+    const migrated = { ...decode(localStorage.getItem(LEGACY_KEY)), session: null };
+    const concurrent = localStorage.getItem(PROGRESS_KEY);
+    if (concurrent !== null) return decode(concurrent);
+    try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(migrated)); } catch {}
+    return migrated;
+  } catch {
+    return empty();
+  }
 }
 
 let state = load();
@@ -112,7 +129,15 @@ export function themeRate(questions) {
   return total ? right / total : null;
 }
 
-export function reset() {
+export function resetSnapshot() {
+  reload();
+  return JSON.stringify(state);
+}
+
+export function reset(expectedSnapshot) {
+  reload();
+  if (JSON.stringify(state) !== expectedSnapshot) return false;
   state = empty();
   save();
+  return true;
 }

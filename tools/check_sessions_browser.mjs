@@ -25,9 +25,9 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
-const progress = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rookierules:v1")));
+const progress = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rookierules:v2")));
 const byState = (page, index, mode) => page.waitForFunction(([i, m]) => {
-  const s = JSON.parse(localStorage.getItem("rookierules:v1"))?.session;
+  const s = JSON.parse(localStorage.getItem("rookierules:v2"))?.session;
   return s?.index === i && s.mode === m;
 }, [index, mode]);
 let browser;
@@ -39,7 +39,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (dialog) => dialog.accept());
-  await page.goto(url + "#/quiz?mode=train&n=2");
+  await page.goto(url + "?lang=fr#/quiz?mode=train&n=2");
   await page.locator(".choice").first().click();
   await page.locator(".feedback").waitFor();
   const trainBefore = (await progress(page)).session;
@@ -69,6 +69,8 @@ try {
   await page.clock.fastForward(10_000);
   await page.reload();
   await page.locator(".choice.selected[data-i='2']").waitFor();
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  assert.equal(new URL(page.url()).searchParams.get("lang"), "en");
   const resumed = (await progress(page)).session;
   assert.equal(resumed.deadline, first.deadline);
   assert.deepEqual(resumed.items.map((it) => [it.fallback.id, it.order]), first.items.map((it) => [it.fallback.id, it.order]));
@@ -99,6 +101,25 @@ try {
   await page.locator(".hero").waitFor();
   assert.equal((await progress(page)).session.status, "abandoned");
   assert.equal((await progress(page)).history.length, 0);
+  // a15 exists only in French. After resuming in English, the fallback is
+  // still answerable but cannot link to an unavailable rule or empty review.
+  const fallback = await page.evaluate(async () => {
+    const { questions } = await (await fetch("data/questions.json")).json();
+    const q = questions.find((item) => item.id === "a15");
+    const quiz = await import("/assets/js/quiz.js");
+    const s = quiz.createSession({ mode: "train", questions: [q] });
+    return { question: q.q, wrong: s.items[0].order.findIndex((i) => i !== 0) };
+  });
+  await page.evaluate(() => { location.hash = "#/quiz"; });
+  await page.reload();
+  await page.locator("#q-text").waitFor();
+  assert.equal(await page.locator("#q-text").textContent(), fallback.question);
+  await page.locator(".choice").nth(fallback.wrong).click();
+  await page.locator(".feedback").waitFor();
+  assert.equal(await page.locator(".feedback .ref-link").count(), 0);
+  await page.locator("#next").click();
+  await page.locator(".score-box").waitFor();
+  assert.equal(await page.locator('.score-box a[href="#/quiz?mode=review"]').count(), 0);
   assert.deepEqual(errors, []);
   console.log("TrackRules browser: training/reload, exam navigation/language/reload/background and abandonment OK");
 } finally {
