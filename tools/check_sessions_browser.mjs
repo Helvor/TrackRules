@@ -25,9 +25,9 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
-const progress = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rookierules:v2")));
+const progress = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rookierules:v3")));
 const byState = (page, index, mode) => page.waitForFunction(([i, m]) => {
-  const s = JSON.parse(localStorage.getItem("rookierules:v2"))?.session;
+  const s = JSON.parse(localStorage.getItem("rookierules:v3"))?.session;
   return s?.index === i && s.mode === m;
 }, [index, mode]);
 let browser;
@@ -40,8 +40,12 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto(url + "?lang=fr#/quiz?mode=train&n=2");
-  await page.locator(".choice").first().click();
+  await page.locator(".choice").first().waitFor();
+  const firstWrong = await page.evaluate(() => JSON.parse(localStorage.getItem("rookierules:v3")).session.items[0].order.findIndex((i) => i !== 0));
+  await page.locator(".choice").nth(firstWrong).click();
   await page.locator(".feedback").waitFor();
+  assert.equal(await page.locator("progress.progress").getAttribute("value"), "1");
+  assert.equal(await page.locator("[data-progress-number]").textContent(), "1/2");
   const trainBefore = (await progress(page)).session;
   await page.reload();
   await page.locator(".feedback").waitFor();
@@ -84,6 +88,9 @@ try {
   await page.locator("#timer").waitFor();
   assert.equal((await progress(page)).session.deadline, first.deadline);
 
+  await page.clock.fastForward(15_000);
+  await page.waitForFunction(() => Number(document.getElementById("timer-gauge").value) <= 5);
+  assert.ok(await page.locator("#timer-warning").textContent());
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); });
   await page.clock.fastForward(30_000);
   assert.equal((await progress(page)).session.index, 0);
@@ -119,7 +126,50 @@ try {
   assert.equal(await page.locator(".feedback .ref-link").count(), 0);
   await page.locator("#next").click();
   await page.locator(".score-box").waitFor();
-  assert.equal(await page.locator('.score-box a[href="#/quiz?mode=review"]').count(), 0);
+  assert.equal(await page.locator(".result-topics .theme-row").count(), 1);
+  await page.locator("#only-wrong").check();
+  assert.equal(await page.locator(".review-item:visible").count(), 1);
+  assert.ok((await page.locator(".review-item .report a").getAttribute("href")).includes("a15"));
+  await page.locator('.score-box a[href*="retake="]').click();
+  await page.locator("#q-text").waitFor();
+  assert.deepEqual((await progress(page)).session.items.map((it) => it.fallback.id), ["a15"]);
+  await page.locator("#quit").click();
+  await page.locator(".hero").waitFor();
+  // Narrow mobile + dark theme + larger text on actual rendered app.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => { location.hash = "#/reglages"; });
+  await page.locator("#text-size").waitFor();
+  await page.locator('label.chip').filter({ has: page.locator('input[name="text-size"][value="large"]') }).click();
+  assert.equal(await page.locator("html").getAttribute("data-text-size"), "large");
+  await page.reload();
+  await page.locator("#text-size").waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-text-size"), "large");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  const backup = await page.evaluate(async () => (await import("/assets/js/store.js")).exportProgress());
+  const beforeImport = await progress(page);
+  await page.locator("#import-progress").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"version":99}') });
+  await page.locator("#backup-status").filter({ hasText: /Invalid backup/ }).waitFor();
+  assert.deepEqual(await progress(page), beforeImport);
+  await page.locator("#import-progress").setInputFiles({ name: "valid.json", mimeType: "application/json", buffer: Buffer.from(backup) });
+  await page.locator("#backup-status").filter({ hasText: /Progress imported/ }).waitFor();
+  const afterImport = await progress(page);
+  assert.deepEqual(afterImport.answers, beforeImport.answers);
+  assert.deepEqual(afterImport.history, beforeImport.history);
+  assert.equal(afterImport.session, null);
+  const home = page.locator('[data-nav="home"]');
+  await home.click();
+  await page.locator(".hero h1").waitFor();
+  assert.equal(await page.locator(".hero h1").evaluate((h) => getComputedStyle(h).outlineStyle), "none");
+  assert.equal(await page.locator(".hero h1").evaluate((h) => getComputedStyle(h).textDecorationLine), "none");
+  const trainNav = page.locator('[data-nav="train"]');
+  await trainNav.focus();
+  await page.keyboard.press("Enter");
+  await page.locator("#train-form").waitFor();
+  const heading = page.locator("main h1");
+  assert.ok(await heading.evaluate((h) => h === document.activeElement));
+  assert.equal(await heading.evaluate((h) => getComputedStyle(h).outlineStyle), "none");
+  assert.equal(await heading.evaluate((h) => getComputedStyle(h).textDecorationLine), "underline");
   assert.deepEqual(errors, []);
   console.log("TrackRules browser: training/reload, exam navigation/language/reload/background and abandonment OK");
 } finally {
