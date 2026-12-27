@@ -1,7 +1,7 @@
 // Moteur de quiz : tirage des questions, mélange des réponses, correction.
 import { shuffle } from "./util.js";
 import { dataFile } from "./i18n.js";
-import { answerOf, recordAnswer, recordSession } from "./store.js";
+import { answerOf, clearInvalidSession, putSession, savedSession } from "./store.js";
 import { adapt } from "./prefs.js";
 
 export const EXAM = { size: 20, seconds: 30, pass: 17 };
@@ -34,56 +34,143 @@ export function pick(pool, n) {
   return shuffle(ranked.slice(0, n));
 }
 
-export function createSession({ mode, questions }) {
-  return {
-    mode, // "train" | "exam" | "review"
-    items: questions.map((q) => {
-      const order = shuffle([0, 1, 2, 3]); // 0 = bonne réponse, 1 à 3 = mauvaises réponses
-      return { q, order, choices: choicesOf(q, order), correct: order.indexOf(0), chosen: null, timedOut: false };
-    }),
-    index: 0,
-    finished: false,
-    startedAt: Date.now(),
-  };
-}
+const validChoice = (i) => Number.isInteger(i) && i >= 0 && i < 4;
+const validQ = (q) => q && typeof q.id === "string" && /^[a-z][a-z0-9_-]*$/i.test(q.id)
+  && ["id", "q", "a", "theme", "ref", "why"].every((key) => typeof q[key] === "string")
+  && Array.isArray(q.w) && q.w.length === 3 && q.w.every((w) => typeof w === "string");
 
 function choicesOf(q, order) {
   const all = [q.a, ...q.w];
   return order.map((i) => all[i]);
 }
 
-// Après un changement de langue : remplace les textes de la série en cours
-// par ceux de la nouvelle langue, sans changer l'ordre des réponses ni la progression.
+function itemOf(fallback, order, chosen = null, timedOut = false) {
+  const q = bank?.questions.find((candidate) => candidate.id === fallback.id) ?? fallback;
+  return { q, fallback, order, choices: choicesOf(q, order), correct: order.indexOf(0), chosen, timedOut };
+}
+
+export const answered = (item) => item.chosen !== null || item.timedOut;
+export const isActive = (session) => session?.status === "active";
+const isExam = (session) => session.mode === "exam";
+const MODES = ["train", "exam", "review"];
+
+function persist(session, effects) {
+  const { items, ...rest } = session;
+  const snapshot = { ...rest, items: items.map(({ fallback, order, chosen, timedOut }) => ({ fallback, order, chosen, timedOut })) };
+  if (!putSession(snapshot, effects)) return false;
+  session.revision += 1;
+  return true;
+}
+
+export function createSession({ mode, questions }) {
+  if (!MODES.includes(mode) || !questions.length || questions.some((q) => !validQ(q))
+    || (mode === "exam" && questions.length !== EXAM.size)) return null;
+  const session = {
+    v: 1,
+    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+    revision: 0,
+    mode,
+    items: questions.map((q) => itemOf(q, shuffle([0, 1, 2, 3]))),
+    index: 0,
+    selection: null,
+    deadline: null,
+    status: "active",
+  };
+  return persist(session, { start: true }) ? session : null;
+}
+
+export function restoreSession() {
+  const s = savedSession();
+  if (!s) return null;
+  const valid = s.v === 1 && typeof s.id === "string" && Number.isInteger(s.revision) && s.revision > 0
+    && MODES.includes(s.mode) && ["active", "completed", "abandoned"].includes(s.status)
+    && Array.isArray(s.items) && s.items.length > 0 && (s.mode !== "exam" || s.items.length === EXAM.size)
+    && Number.isInteger(s.index) && s.index >= 0 && s.index < s.items.length
+    && (s.selection === null || (s.mode === "exam" && validChoice(s.selection)))
+    && (s.deadline === null || (s.mode === "exam" && Number.isFinite(s.deadline) && s.deadline > 0))
+    && s.items.every((it) => validQ(it?.fallback) && Array.isArray(it.order) && it.order.length === 4
+      && it.order.every(validChoice) && new Set(it.order).size === 4
+      && (it.chosen === null || validChoice(it.chosen)) && typeof it.timedOut === "boolean"
+      && (!it.timedOut || (s.mode === "exam" && it.chosen === null)))
+    && new Set(s.items.map((it) => it.fallback.id)).size === s.items.length
+    && s.items.every((it, i) => i < s.index ? answered(it) : i === s.index || !answered(it))
+    && (s.status !== "completed" || s.items.every(answered));
+  if (!valid) {
+    clearInvalidSession(s);
+    return null;
+  }
+  return { ...s, items: s.items.map((it) => itemOf(it.fallback, it.order, it.chosen, it.timedOut)) };
+}
+
+// Seuls les textes changent : identifiants, ordre, choix et échéance restent identiques.
 export function translateSession(session) {
   if (!session) return;
   const byId = new Map(bank.questions.map((q) => [q.id, q]));
   for (const item of session.items) {
-    const q = byId.get(item.q.id);
-    if (!q) continue; // question absente dans cette langue : on garde l'ancienne
-    item.q = q;
-    item.choices = choicesOf(q, item.order);
+    item.q = byId.get(item.fallback.id) ?? item.fallback;
+    item.choices = choicesOf(item.q, item.order);
   }
 }
 
-export function answer(session, choiceIndex, { timedOut = false } = {}) {
+export function openDeadline(session, now = Date.now()) {
+  if (!isActive(session) || !isExam(session) || answered(session.items[session.index])) return false;
+  if (session.deadline !== null) return true;
+  session.deadline = now + EXAM.seconds * 1000;
+  return persist(session);
+}
+
+export function selectAnswer(session, choiceIndex, now = Date.now()) {
+  if (!isActive(session) || !isExam(session) || !validChoice(choiceIndex)
+    || answered(session.items[session.index]) || session.deadline === null || now >= session.deadline) return false;
+  session.selection = choiceIndex;
+  return persist(session);
+}
+
+export function answer(session, choiceIndex, now = Date.now()) {
   const item = session.items[session.index];
-  if (item.chosen !== null || item.timedOut) return item;
+  if (!isActive(session) || answered(item)) return false;
+  if (isExam(session)) {
+    if (session.deadline === null) return false;
+    if (now >= session.deadline) item.timedOut = true;
+    else if (choiceIndex !== null && validChoice(choiceIndex) && choiceIndex === session.selection) item.chosen = choiceIndex;
+    else return false;
+    session.selection = null;
+    session.deadline = null;
+    // Un examen abandonné ne compte pas non plus dans les statistiques par question.
+    return persist(session);
+  }
+  if (!validChoice(choiceIndex)) return false;
   item.chosen = choiceIndex;
-  item.timedOut = timedOut;
-  recordAnswer(item.q.id, isRight(item));
-  return item;
+  return persist(session, { answers: [[item.fallback.id, isRight(item)]] });
 }
 
 export function isRight(item) {
-  return item.chosen !== null && item.chosen === item.correct;
+  return !item.timedOut && item.chosen !== null && item.chosen === item.correct;
 }
 
 export function score(session) {
   return session.items.filter(isRight).length;
 }
 
+export function advance(session) {
+  if (!isActive(session) || !answered(session.items[session.index]) || session.index + 1 >= session.items.length) return false;
+  session.index += 1;
+  return persist(session);
+}
+
 export function finish(session) {
-  if (session.finished) return;
-  session.finished = true;
-  recordSession(session.mode, score(session), session.items.length);
+  if (!isActive(session) || !session.items.every(answered)) return false;
+  session.status = "completed";
+  return persist(session, {
+    history: { mode: session.mode, score: score(session), total: session.items.length },
+    answers: isExam(session) ? session.items.map((item) => [item.fallback.id, isRight(item)]) : [],
+  });
+}
+
+export function abandon(session) {
+  if (!isActive(session)) return false;
+  session.status = "abandoned";
+  session.selection = null;
+  session.deadline = null;
+  return persist(session);
 }

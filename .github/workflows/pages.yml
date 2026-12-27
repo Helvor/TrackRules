@@ -20,10 +20,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Vérifier les questions et les références aux règles
         run: python3 tools/validate.py
       - name: Vérifier la conversion « tout au féminin »
         run: node tools/check_ecriture.mjs
+      - name: Vérifier les sessions et le barème
+        run: node --test tools/check_sessions.mjs
+      - name: Installer Chromium de test
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.66.0
+          npx playwright install --with-deps chromium
+      - name: Tester reprise de session, chrono et examen en navigateur
+        run: node tools/check_sessions_browser.mjs
       - name: Préparer le site
         run: |
           mkdir _site

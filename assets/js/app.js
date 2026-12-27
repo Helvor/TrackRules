@@ -5,7 +5,8 @@ import * as store from "./store.js";
 import * as prefs from "./prefs.js";
 import { getLang, setLang, t, translatePage } from "./i18n.js";
 import {
-  EXAM, answer, createSession, finish, getBank, isRight, loadQuestions, pick, score, themeById, translateSession,
+  EXAM, abandon, advance, answer, answered, createSession, finish, getBank, isActive, isRight,
+  loadQuestions, openDeadline, pick, restoreSession, score, selectAnswer, themeById, translateSession,
 } from "./quiz.js";
 import {
   PARTS, chapterLabel, findById, getRules, loadRules, refLabel, renderChapter, renderFragment, resolve, search,
@@ -33,8 +34,16 @@ const routes = {
 const NAV = { "": "home", entrainement: "train", examen: "exam", regles: "rules", revisions: "review", reglages: "settings" };
 
 function route() {
-  const { parts, params } = parseHash();
-  const name = parts[0] ?? "";
+  let { parts, params } = parseHash();
+  let name = parts[0] ?? "";
+  const locked = isActive(session) && session.mode === "exam";
+  if (locked && name !== "quiz" && name !== "") {
+    history.replaceState(null, "", "#/quiz");
+    parts = ["quiz"];
+    params = new URLSearchParams();
+    name = "quiz";
+  }
+  syncExamNavigation();
   const view = routes[name] || viewHome;
   if (name !== "quiz") {
     stopTimer();
@@ -47,6 +56,17 @@ function route() {
   }
   closeSheet();
   view(parts.slice(1), params);
+}
+
+function syncExamNavigation() {
+  const locked = isActive(session) && session.mode === "exam";
+  document.body.classList.toggle("exam-active", locked);
+  document.querySelector(".brand").inert = locked;
+}
+
+function restoreAndRoute() {
+  session = restoreSession();
+  route();
 }
 
 function go(hash) {
@@ -67,9 +87,25 @@ function focusMain() {
 
 function viewHome() {
   setTitle("");
+  const active = isActive(session);
+  const resume = active ? `
+    <div class="card" id="resume-session">
+      <h2>${t(session.mode === "exam" ? "session.examActive" : "session.active")}</h2>
+      <p>${t("quiz.count", { i: session.index + 1, total: session.items.length })}</p>
+      ${session.mode === "exam" ? `<p>${t("session.examLock")}</p>` : ""}
+      <div class="btn-row"><a class="btn primary" href="#/quiz">${t("session.resume")}</a>
+        <button class="btn ghost" type="button" id="quit">${t("quiz.quit")}</button></div>
+    </div>` : "";
+  if (active && session.mode === "exam") {
+    app.innerHTML = resume;
+    document.getElementById("quit").addEventListener("click", quitSession);
+    focusMain();
+    return;
+  }
   const bank = getBank();
-  const s = store.summary(bank.questions);
-  const review = store.toReview().length;
+  const s = store.summary(bank.questions, EXAM.size);
+  const reviewIds = new Set(store.toReview());
+  const review = bank.questions.filter((q) => reviewIds.has(q.id)).length;
   app.innerHTML = `
     <section class="hero">
       <h1>${t("home.title")}</h1>
@@ -79,6 +115,7 @@ function viewHome() {
         <button class="btn primary" type="submit">${t("search.submit")}</button>
       </form>
     </section>
+    ${resume}
     <div class="grid">
       <a class="card mode-card featured" href="#/quiz?mode=train&n=20">
         <h3>${t("home.quick")}</h3>
@@ -108,6 +145,7 @@ function viewHome() {
     <h2>${t("home.themeList")}</h2>
     <div class="theme-list">${themeRows()}</div>
   `;
+  document.getElementById("quit")?.addEventListener("click", quitSession);
   document.getElementById("home-search").addEventListener("submit", (e) => {
     e.preventDefault();
     const q = document.getElementById("home-q").value.trim();
@@ -192,6 +230,7 @@ function viewExamIntro() {
         <li>${t("exam.rule2", EXAM)}</li>
         <li>${t("exam.rule3")}</li>
         <li>${t("exam.rule4", EXAM)}</li>
+        <li>${t("session.examLock")}</li>
       </ul>
       <div class="btn-row"><a class="btn primary" href="#/quiz?mode=exam">${t("exam.start")}</a></div>
     </div>`;
@@ -202,7 +241,8 @@ function viewExamIntro() {
 
 function startSession(params) {
   const bank = getBank();
-  const mode = params.get("mode") || "train";
+  const requested = params.get("mode");
+  const mode = ["train", "exam", "review"].includes(requested) ? requested : "train";
   let pool = bank.questions;
   let n = EXAM.size;
   if (mode === "exam") {
@@ -222,64 +262,75 @@ function startSession(params) {
 }
 
 function viewQuiz(_parts, params) {
-  // Un nouveau lien de quiz démarre une nouvelle série ; « #/quiz » seul reprend la série en cours.
+  // Un nouveau lien reprend toujours la session active, même s'il demande un autre mode.
+  const resumeExisting = params.has("mode") && isActive(session);
   if (params.has("mode")) {
-    session = startSession(params);
+    if (!isActive(session)) session = startSession(params) ?? restoreSession();
     history.replaceState(null, "", "#/quiz");
+    syncExamNavigation();
   }
-  if (!session || session.finished) {
-    if (session?.finished) return go("#/resultats");
+  if (!isActive(session)) {
+    if (session?.status === "completed") return go("#/resultats");
     app.innerHTML = `<h1>${t("quiz.none")}</h1><p class="lead">${t("quiz.noneText")}</p><a class="btn primary" href="#/">${t("quiz.backHome")}</a>`;
     return;
   }
   setTitle(session.mode === "exam" ? t("exam.title") : t("quiz.title"));
-  renderQuestion();
+  renderQuestion(resumeExisting);
 }
 
 const LETTERS = ["A", "B", "C", "D"];
 
-function renderQuestion() {
+const validIndex = (i, buttons) => Number.isInteger(i) && i >= 0 && i < buttons.length;
+
+function renderQuestion(resumeExisting = false) {
+  stopTimer();
   const s = session;
   const item = s.items[s.index];
   const total = s.items.length;
   const exam = s.mode === "exam";
-  const answered = item.chosen !== null || item.timedOut;
+  const done = answered(item);
+  if (exam && !done && !document.hidden && !openDeadline(s)) return restoreAndRoute();
   const theme = themeById(item.q.theme);
   app.innerHTML = `
     <div class="quiz">
+      ${resumeExisting ? `<p class="muted" role="status">${t("session.alreadyActive")}</p>` : ""}
+      ${exam ? `<p class="muted small">${t("session.examLock")}</p>` : ""}
       <div class="quiz-top">
         <span class="count">${t("quiz.count", { i: s.index + 1, total })}</span>
-        <span class="badge">${esc(theme.label)}</span>
+        <span class="badge">${esc(theme?.label ?? item.q.theme)}</span>
         <span class="grow"></span>
-        ${exam ? `<span class="timer" id="timer" aria-live="off"></span>` : `<span class="badge accent">${score(s)} ✓</span>`}
+        ${exam && !done ? `<span class="timer" id="timer" aria-live="off"></span>` : exam ? "" : `<span class="badge accent">${score(s)} ✓</span>`}
       </div>
       <div class="progress" aria-hidden="true"><i style="width:${(s.index / total) * 100}%"></i></div>
       <p class="question" id="q-text">${esc(item.q.q)}</p>
       ${item.q.img ? `<div class="qimg"><img src="${esc(item.q.img)}" alt="${t("quiz.image")}"></div>` : ""}
       <ul class="choices" role="list" aria-labelledby="q-text">
-        ${item.choices.map((c, i) => `<li><button class="choice" type="button" data-i="${i}"><span class="letter">${LETTERS[i]}</span><span>${esc(c)}</span></button></li>`).join("")}
+        ${item.choices.map((c, i) => `<li><button class="choice${exam && s.selection === i ? " selected" : ""}" type="button" data-i="${i}" ${exam ? `aria-pressed="${s.selection === i}"` : ""} ${done && exam ? "disabled" : ""}><span class="letter">${LETTERS[i]}</span><span>${esc(c)}</span></button></li>`).join("")}
       </ul>
       <div id="feedback" aria-live="polite"></div>
       <div class="quiz-actions">
         <button class="btn ghost" type="button" id="quit">${t("quiz.quit")}</button>
-        <button class="btn primary" type="button" id="next" ${answered ? "" : "disabled"}>${exam ? t("quiz.validate") : nextLabel()}</button>
+        <button class="btn primary" type="button" id="next" ${done || (exam && s.selection !== null) ? "" : "disabled"}>${exam && !done ? t("quiz.validate") : nextLabel()}</button>
       </div>
       <p class="kbd-hint">${t("quiz.keys")}</p>
     </div>`;
 
-  let selected = null;
   const buttons = [...app.querySelectorAll(".choice")];
   const nextBtn = document.getElementById("next");
 
   const choose = (i) => {
-    if (item.chosen !== null || item.timedOut) return;
+    if (answered(item) || !validIndex(i, buttons)) return;
     if (exam) {
-      selected = i;
-      buttons.forEach((b, j) => b.classList.toggle("selected", j === i));
+      if (s.deadline !== null && Date.now() >= s.deadline) return next();
+      if (!selectAnswer(s, i)) return restoreAndRoute();
+      buttons.forEach((b, j) => {
+        b.classList.toggle("selected", j === i);
+        b.setAttribute("aria-pressed", String(j === i));
+      });
       nextBtn.disabled = false;
       return;
     }
-    answer(s, i);
+    if (!answer(s, i)) return restoreAndRoute();
     showCorrection(item, buttons);
     nextBtn.disabled = false;
     nextBtn.focus();
@@ -287,13 +338,13 @@ function renderQuestion() {
   buttons.forEach((b) => b.addEventListener("click", () => choose(Number(b.dataset.i))));
 
   const next = () => {
-    if (exam && item.chosen === null && !item.timedOut) {
-      if (selected === null) return;
-      answer(s, selected);
+    if (exam && !answered(item)) {
+      if (s.deadline === null || (s.selection === null && Date.now() < s.deadline)) return;
+      if (!answer(s, s.selection)) return restoreAndRoute();
     }
-    if (!(item.chosen !== null || item.timedOut)) return;
+    if (!answered(item)) return;
     if (s.index + 1 < total) {
-      s.index += 1;
+      if (!advance(s)) return restoreAndRoute();
       renderQuestion();
       focusMain();
     } else {
@@ -301,19 +352,7 @@ function renderQuestion() {
     }
   };
   nextBtn.addEventListener("click", next);
-  document.getElementById("quit").addEventListener("click", () => {
-    const done = s.items.filter((it) => it.chosen !== null || it.timedOut).length;
-    if (done && !confirm(t("quiz.quitConfirm"))) return;
-    stopTimer();
-    if (done) {
-      s.items = s.items.slice(0, done);
-      s.index = done - 1;
-      endSession();
-    } else {
-      session = null;
-      go("#/");
-    }
-  });
+  document.getElementById("quit").addEventListener("click", quitSession);
 
   document.onkeydown = (e) => {
     if (!document.getElementById("sheet").hidden || e.target.closest?.("input, textarea")) return;
@@ -323,8 +362,8 @@ function renderQuestion() {
     else if (e.key === "Enter" && !nextBtn.disabled && e.target.tagName !== "BUTTON") { e.preventDefault(); next(); }
   };
 
-  if (answered && !exam) showCorrection(item, buttons);
-  if (exam && !answered) startTimer(item, buttons, next);
+  if (done && !exam) showCorrection(item, buttons);
+  if (exam && !done && s.deadline !== null) startTimer(s, next);
 }
 
 function nextLabel() {
@@ -356,6 +395,7 @@ function showCorrection(item, buttons) {
 }
 
 function refButton(ref) {
+  if (!resolve(ref)) return `<span class="muted small">${t("session.refUnavailable")}</span>`;
   return `<button class="ref-link" type="button" data-ref="${esc(ref)}">${esc(refLabel(ref))} →</button>`;
 }
 
@@ -363,47 +403,51 @@ function bindRefButtons(root) {
   root.querySelectorAll("[data-ref]").forEach((b) => b.addEventListener("click", () => openSheet(b.dataset.ref)));
 }
 
-function startTimer(item, buttons, next) {
-  stopTimer();
+function startTimer(s, next) {
   const el = document.getElementById("timer");
-  const deadline = Date.now() + EXAM.seconds * 1000;
   const tick = () => {
-    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    if (document.hidden || s !== session) return;
+    const left = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
     el.textContent = t("quiz.timer", { left });
     el.classList.toggle("low", left <= 5);
-    if (left > 0) return;
-    stopTimer();
-    const sel = buttons.findIndex((b) => b.classList.contains("selected"));
-    if (sel >= 0) answer(session, sel);
-    else answer(session, null, { timedOut: true });
-    next();
+    if (left === 0) next();
   };
-  tick();
   timer = setInterval(tick, 250);
+  tick();
 }
 
 function stopTimer() {
-  if (timer) clearInterval(timer);
+  if (timer !== null) clearInterval(timer);
   timer = null;
+}
+
+function quitSession() {
+  if (!isActive(session) || !confirm(t(session.mode === "exam" ? "session.quitExam" : "quiz.quitConfirm"))) return;
+  if (!abandon(session)) return restoreAndRoute();
+  stopTimer();
+  syncExamNavigation();
+  go("#/");
 }
 
 function endSession() {
   stopTimer();
-  finish(session);
+  if (!finish(session)) return restoreAndRoute();
+  syncExamNavigation();
   go("#/resultats");
 }
 
 // ---------- Résultats ----------
 
 function viewResults() {
-  if (!session || !session.finished) return go("#/");
+  if (session?.status !== "completed") return go("#/");
   setTitle(t("results.title"));
   const s = session;
   const total = s.items.length;
   const pts = score(s);
   const exam = s.mode === "exam";
   const passed = exam ? pts >= EXAM.pass : pts / total >= 0.85;
-  const wrongIds = s.items.filter((it) => !isRight(it)).length;
+  const available = new Set(getBank().questions.map((q) => q.id));
+  const wrongIds = s.items.filter((it) => !isRight(it) && available.has(it.q.id)).length;
   app.innerHTML = `
     <div class="quiz">
       <div class="card score-box ${passed ? "pass" : "fail"}">
@@ -456,9 +500,14 @@ function viewReview() {
     <p class="muted small">${t("review.local")}</p>`;
   bindRefButtons(app);
   document.getElementById("reset").addEventListener("click", () => {
+    const snapshot = store.resetSnapshot();
     if (confirm(t("review.resetConfirm"))) {
-      store.reset();
-      viewReview();
+      if (!store.reset(snapshot)) {
+        alert(t("session.resetChanged"));
+        return restoreAndRoute();
+      }
+      session = null;
+      route();
     }
   });
   focusMain();
@@ -481,7 +530,7 @@ function tocHtml(activeChapter) {
 }
 
 function backToQuiz() {
-  return session && !session.finished ? `<div class="btn-row" style="margin-top:0;margin-bottom:12px"><a class="btn" href="#/quiz">${t("rules.backToQuiz")}</a></div>` : "";
+  return isActive(session) ? `<div class="btn-row" style="margin-top:0;margin-bottom:12px"><a class="btn" href="#/quiz">${t("rules.backToQuiz")}</a></div>` : "";
 }
 
 function searchBar(value = "") {
@@ -617,6 +666,7 @@ function highlight(root, words) {
 // ---------- Feuille « voir la règle » ----------
 
 function openSheet(ref) {
+  if (isActive(session) && session.mode === "exam") return;
   const sheet = document.getElementById("sheet");
   const frag = renderFragment(ref);
   document.getElementById("sheet-title").textContent = frag.title;
@@ -731,6 +781,9 @@ function updateLangButton() {
 }
 
 async function switchLang() {
+  const button = document.getElementById("lang-btn");
+  if (button.disabled) return;
+  button.disabled = true;
   const previous = getLang();
   setLang(previous === "fr" ? "en" : "fr");
   try {
@@ -741,6 +794,14 @@ async function switchLang() {
     await Promise.all([loadRules(), loadQuestions()]); // déjà en mémoire
     alert(t("error.text"));
     return;
+  } finally {
+    button.disabled = false;
+  }
+  // Un changement explicite prime sur le paramètre de langue d’arrivée.
+  const currentUrl = new URL(location.href);
+  if (currentUrl.searchParams.has("lang")) {
+    currentUrl.searchParams.set("lang", getLang());
+    history.replaceState(null, "", currentUrl);
   }
   translateSession(session);
   translatePage();
@@ -764,7 +825,13 @@ async function boot() {
     return;
   }
   window.addEventListener("hashchange", route);
-  route();
+  window.addEventListener("storage", (e) => {
+    if (e.key === store.PROGRESS_KEY || e.key === null) restoreAndRoute();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && isActive(session) && session.mode === "exam" && parseHash().parts[0] === "quiz") route();
+  });
+  restoreAndRoute();
 }
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {

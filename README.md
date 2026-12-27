@@ -5,12 +5,13 @@ Application web pour réviser les règles du roller derby (WFTDA, version de jan
 ## Fonctionnalités
 
 - **Entraînement** : séries aléatoires (10, 20 ou 40 questions), par thème ou toutes thématiques confondues. Les questions jamais vues sont tirées en priorité et l'ordre des réponses est mélangé à chaque fois.
-- **Examen blanc** : 20 questions, 30 secondes par question, réussite à 17/20.
+- **Examen blanc** : 20 questions, 30 secondes par question, réussite à 17/20. Choisir une réponse ne suffit pas : elle doit être validée avant la fin. Les règles et les corrections sont inaccessibles dans l’application tant que l’examen est actif. Un examen abandonné ne compte pas dans les statistiques.
+- **Reprise de session** : une seule session à la fois, proposée sur l’accueil. Les questions, l’ordre des réponses et la position restent enregistrés dans le navigateur. En examen, la sélection et l’échéance de la question en cours restent inchangées après un changement de langue ou un rechargement. Si l’échéance est dépassée pendant l’absence, la question est comptée fausse au retour ; les suivantes commencent lorsqu’elles sont affichées.
 - **Révisions** : reprise des questions ratées (progression enregistrée uniquement dans le navigateur).
 - **Règles** : texte intégral (règles, appendices, glossaire, livret de mises en situation) avec les schémas du PDF, recherche par mot-clé ou par numéro (`4.1.2`, `C4.3.D`…). Chaque question renvoie vers la règle correspondante.
 - **Écriture** : textes en écriture inclusive (point médian, comme la traduction officielle), avec des options « tout au féminin » et « tout au masculin » plus faciles à lire (dyslexie, lecteurs d'écran), dans la page Réglages.
 - **Hors ligne** : installable sur téléphone (PWA), fonctionne sans connexion après la première visite.
-- **Français / anglais** : bouton de langue en haut de page. La langue du navigateur est utilisée par défaut, le choix est ensuite mémorisé (`?lang=en` ou `?lang=fr` dans l'adresse force une langue). En anglais, l'interface, les questions et le texte des règles (texte officiel de la WFTDA) sont en anglais. La progression est commune aux deux langues.
+- **Français / anglais** : bouton de langue en haut de page. La langue du navigateur est utilisée par défaut, le choix est ensuite mémorisé (`?lang=en` ou `?lang=fr` dans l'adresse force une langue). En anglais, l'interface, les questions et le texte des règles (texte officiel de la WFTDA) sont en anglais. La progression est commune aux deux langues. Un changement de langue explicite met aussi à jour le paramètre d’adresse, s’il est présent.
 
 Site statique sans étape de compilation : HTML, CSS et JavaScript (modules ES).
 
