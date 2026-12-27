@@ -390,8 +390,8 @@ mark { background: var(--mark); color: inherit; border-radius: 6px; padding: 0 1
 @media (max-width: 760px) { .lang-btn { margin-left: auto; } }
 
 /* Corrections identifiables sans la couleur ; cible tactile et focus visibles. */
-.choice-marker { margin-left: auto; font-size: .85rem; font-weight: 700; }
-.choice.correct .letter, .choice.wrong .letter { background: transparent; color: inherit; }
+.choice-marker { grid-column: 2; justify-self: start; font-size: .85rem; font-weight: 700; }
+.choice.correct .letter, .choice.wrong .letter { background: transparent; color: var(--text); }
 .ref-link { min-height: 44px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
@@ -424,9 +424,6 @@ progress::-moz-progress-bar { background: var(--hi); }
 progress.timer-gauge.low::-webkit-progress-value { background: var(--ko); }
 progress.timer-gauge.low::-moz-progress-bar { background: var(--ko); }
 .timer-warning { min-height: 1.5em; margin: .25rem 0; color: var(--ko); font-weight: 700; }
-@media (prefers-color-scheme: dark) {
-  .choice.correct .letter, .choice.wrong .letter { color: var(--bg); }
-}
 .filter-errors { display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
 .filter-errors input { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
 .review-item[hidden] { display: none; }

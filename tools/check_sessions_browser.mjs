@@ -108,6 +108,8 @@ try {
   await page.locator(".hero").waitFor();
   assert.equal((await progress(page)).session.status, "abandoned");
   assert.equal((await progress(page)).history.length, 0);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: "dark" });
   // a15 exists only in French. After resuming in English, the fallback is
   // still answerable but cannot link to an unavailable rule or empty review.
   const fallback = await page.evaluate(async () => {
@@ -121,12 +123,40 @@ try {
   await page.reload();
   await page.locator("#q-text").waitFor();
   assert.equal(await page.locator("#q-text").textContent(), fallback.question);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Quiz fits 320px");
   await page.locator(".choice").nth(fallback.wrong).click();
   await page.locator(".feedback").waitFor();
   assert.equal(await page.locator(".feedback .ref-link").count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Correction fits 320px");
+  assert.ok(await page.locator(".choice-marker").evaluateAll((markers) => markers.every((mark) => {
+    const letter = mark.closest(".choice").querySelector(".letter").getBoundingClientRect();
+    const rect = mark.getBoundingClientRect();
+    return getComputedStyle(mark).gridColumnStart === "2" && rect.left >= letter.right && rect.width > letter.width;
+  })), "Correction labels stay in the answer-text column");
+  for (const scheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const ratios = await page.locator(".choice:is(.correct, .wrong) .letter").evaluateAll((letters) => {
+      const luminance = (rgb) => {
+        const channels = rgb.match(/\d+(?:\.\d+)?/g).slice(0, 3).map((value) => {
+          const s = Number(value) / 255;
+          return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4;
+        });
+        return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
+      };
+      return letters.map((el) => {
+        const color = luminance(getComputedStyle(el).color);
+        const background = luminance(getComputedStyle(el.closest(".choice")).backgroundColor);
+        return (Math.max(color, background) + .05) / (Math.min(color, background) + .05);
+      });
+    });
+    assert.equal(ratios.length, 2);
+    assert.ok(ratios.every((r) => r >= 4.5), scheme + " correction letter contrast: " + ratios.join(", "));
+  }
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.locator("#next").click();
   await page.locator(".score-box").waitFor();
   assert.equal(await page.locator(".result-topics .theme-row").count(), 1);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Results fit 320px");
   await page.locator("#only-wrong").check();
   assert.equal(await page.locator(".review-item:visible").count(), 1);
   assert.ok((await page.locator(".review-item .report a").getAttribute("href")).includes("a15"));

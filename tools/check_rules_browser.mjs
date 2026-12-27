@@ -60,13 +60,22 @@ try {
     return data.chapters.find((c) => c.sections.some((s) => s.blocks.some((b) => b.type === "figure"))).id;
   });
   await page.goto(url + "#/regles/" + encodeURIComponent(figureRoute));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: "dark" });
   const zoom = page.locator("#chapter .zoom-toggle").first();
   await zoom.waitFor();
   await zoom.focus();
   await page.keyboard.press("Enter");
   assert.equal(await zoom.getAttribute("aria-expanded"), "true");
+  assert.ok(await zoom.evaluate((el) => {
+    const diagram = el.closest(".diagram");
+    return diagram.scrollWidth > diagram.clientWidth && document.documentElement.scrollWidth <= innerWidth + 1;
+  }), "Zoom overflows the diagram only, not the mobile page");
   await page.keyboard.press("Enter");
   assert.equal(await zoom.getAttribute("aria-expanded"), "false");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Collapsed diagram fits 320px");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto(url + "#/regles/%zz");
   await page.locator("h1").waitFor();
   await page.goto(url + "#/quiz?mode=train&n=2");
