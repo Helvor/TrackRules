@@ -1,0 +1,107 @@
+// Browser regression for the real static app. No external network or account.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { join, resolve, extname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const types = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json",
+  ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2",
+  ".webmanifest": "application/manifest+json" };
+const server = createServer(async (req, res) => {
+  try {
+    const path = resolve(root, "." + new URL(req.url, "http://localhost").pathname);
+    if (path !== root.slice(0, -1) && !path.startsWith(root)) throw new Error("Unserved path");
+    const file = path === root.slice(0, -1) ? join(path, "index.html") : path;
+    const body = await readFile(file);
+    res.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream" });
+    res.end(body);
+  } catch {
+    if (!res.headersSent) res.writeHead(404);
+    res.end();
+  }
+});
+await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+const url = `http://127.0.0.1:${server.address().port}/`;
+const progress = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rookierules:v1")));
+const byState = (page, index, mode) => page.waitForFunction(([i, m]) => {
+  const s = JSON.parse(localStorage.getItem("rookierules:v1"))?.session;
+  return s?.index === i && s.mode === m;
+}, [index, mode]);
+let browser;
+try {
+  const executablePath = process.env.CHROMIUM_PATH;
+  browser = await chromium.launch(executablePath ? { executablePath } : {});
+  const context = await browser.newContext({ locale: "fr-BE", serviceWorkers: "block" });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto(url + "#/quiz?mode=train&n=2");
+  await page.locator(".choice").first().click();
+  await page.locator(".feedback").waitFor();
+  const trainBefore = (await progress(page)).session;
+  await page.reload();
+  await page.locator(".feedback").waitFor();
+  assert.equal((await progress(page)).answers[trainBefore.items[0].fallback.id].seen, 1);
+  await page.locator("#next").click();
+  await byState(page, 1, "train");
+  await page.evaluate(() => { location.hash = "#/"; });
+  await page.locator("#resume-session").waitFor();
+  await page.evaluate(() => { location.hash = "#/quiz?mode=exam"; });
+  await page.getByRole("status").filter({ hasText: /session en cours/ }).waitFor();
+  assert.equal((await progress(page)).session.id, trainBefore.id);
+  await page.locator("#quit").click();
+  await page.locator(".hero").waitFor();
+  assert.equal((await progress(page)).session.status, "abandoned");
+
+  await page.clock.install();
+  await page.evaluate(() => { location.hash = "#/quiz?mode=exam"; });
+  await page.locator("#timer").waitFor();
+  await page.locator(".choice").nth(2).click();
+  const first = (await progress(page)).session;
+  assert.equal(first.selection, 2);
+  await page.locator("#lang-btn").click();
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  await page.locator(".choice.selected[data-i='2']").waitFor();
+  await page.clock.fastForward(10_000);
+  await page.reload();
+  await page.locator(".choice.selected[data-i='2']").waitFor();
+  const resumed = (await progress(page)).session;
+  assert.equal(resumed.deadline, first.deadline);
+  assert.deepEqual(resumed.items.map((it) => [it.fallback.id, it.order]), first.items.map((it) => [it.fallback.id, it.order]));
+  assert.equal(await page.locator(".mainnav").isVisible(), false);
+  await page.evaluate(() => { location.hash = "#/regles"; });
+  await page.waitForFunction(() => location.hash === "#/quiz");
+  await page.evaluate(() => { location.hash = "#/"; });
+  await page.locator("#resume-session").waitFor();
+  assert.equal(await page.locator("#home-search").count(), 0);
+  await page.locator("#resume-session a").click();
+  await page.locator("#timer").waitFor();
+  assert.equal((await progress(page)).session.deadline, first.deadline);
+
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); });
+  await page.clock.fastForward(30_000);
+  assert.equal((await progress(page)).session.index, 0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await byState(page, 1, "exam");
+  const expired = (await progress(page)).session;
+  assert.equal(expired.items[0].chosen, null);
+  assert.equal(expired.items[0].timedOut, true);
+  assert.ok(expired.deadline > first.deadline);
+  assert.equal((await progress(page)).history.length, 0);
+  await page.locator("#quit").click();
+  await page.locator(".hero").waitFor();
+  assert.equal((await progress(page)).session.status, "abandoned");
+  assert.equal((await progress(page)).history.length, 0);
+  assert.deepEqual(errors, []);
+  console.log("TrackRules browser: training/reload, exam navigation/language/reload/background and abandonment OK");
+} finally {
+  await browser?.close();
+  await new Promise((ok) => server.close(ok));
+}

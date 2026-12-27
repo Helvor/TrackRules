@@ -1,40 +1,73 @@
-// Progression enregistrée dans le navigateur (localStorage), rien n'est envoyé ailleurs.
-
-const KEY = "rookierules:v1";
+// Progression et session enregistrées ensemble dans le navigateur, rien n'est envoyé ailleurs.
+export const PROGRESS_KEY = "rookierules:v1";
+const empty = () => ({ answers: {}, history: [], session: null });
 
 function load() {
   try {
-    const data = JSON.parse(localStorage.getItem(KEY));
-    if (data && typeof data === "object") return { answers: {}, history: [], ...data };
+    const data = JSON.parse(localStorage.getItem(PROGRESS_KEY));
+    if (data && typeof data === "object") return {
+      answers: data.answers && typeof data.answers === "object" ? data.answers : {},
+      history: Array.isArray(data.history) ? data.history : [],
+      session: data.session ?? null,
+    };
   } catch {
-    // stockage indisponible ou corrompu : on repart de zéro
+    // stockage indisponible ou corrompu
   }
-  return { answers: {}, history: [] };
+  return empty();
 }
 
 let state = load();
+let volatile = false;
+
+export function reload() {
+  if (!volatile) state = load();
+}
 
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(state));
+    volatile = false;
   } catch {
-    // navigation privée ou quota plein : la progression ne sera simplement pas conservée
+    // Si le navigateur refuse l'écriture, la session continue dans cet onglet seulement.
+    volatile = true;
   }
 }
 
-export function recordAnswer(qid, correct) {
+function addAnswer(qid, correct, ts) {
   const a = state.answers[qid] || { seen: 0, right: 0, last: null };
   a.seen += 1;
   if (correct) a.right += 1;
   a.last = correct;
-  a.ts = Date.now();
+  a.ts = ts;
   state.answers[qid] = a;
-  save();
 }
 
-export function recordSession(mode, score, total) {
-  state.history.push({ mode, score, total, ts: Date.now() });
-  state.history = state.history.slice(-100);
+export function savedSession() {
+  reload();
+  return state.session;
+}
+
+// Un seul enregistrement contient le nouvel état et ses effets statistiques.
+export function putSession(snapshot, { start = false, answers = [], history = null } = {}) {
+  reload();
+  const old = state.session;
+  if (start ? old?.status === "active"
+    : old?.id !== snapshot.id || old?.revision !== snapshot.revision || old?.status !== "active") return false;
+  state.session = { ...snapshot, revision: snapshot.revision + 1 };
+  const ts = Date.now();
+  for (const [qid, correct] of answers) addAnswer(qid, correct, ts);
+  if (history) {
+    state.history.push({ ...history, status: "completed", sessionId: snapshot.id, ts });
+    state.history = state.history.slice(-100);
+  }
+  save();
+  return true;
+}
+
+export function clearInvalidSession(snapshot) {
+  reload();
+  if (JSON.stringify(state.session) !== JSON.stringify(snapshot)) return;
+  state.session = null;
   save();
 }
 
@@ -47,7 +80,7 @@ export function toReview() {
   return Object.entries(state.answers).filter(([, a]) => a.last === false).map(([id]) => id);
 }
 
-export function summary(questions) {
+export function summary(questions, examSize) {
   let seen = 0;
   let right = 0;
   let total = 0;
@@ -58,7 +91,10 @@ export function summary(questions) {
     right += a.right;
     total += a.seen;
   }
-  const exams = state.history.filter((h) => h.mode === "exam");
+  // Les anciennes versions pouvaient inscrire un examen abandonné, tronqué avant la fin.
+  const exams = state.history.filter((h) => h.mode === "exam" && h.total === examSize
+    && (h.status === undefined || h.status === "completed")
+    && Number.isInteger(h.score) && h.score >= 0 && h.score <= examSize);
   const best = exams.reduce((m, h) => Math.max(m, h.score), 0);
   return { seen, rate: total ? Math.round((right / total) * 100) : null, exams: exams.length, best };
 }
@@ -77,6 +113,6 @@ export function themeRate(questions) {
 }
 
 export function reset() {
-  state = { answers: {}, history: [] };
+  state = empty();
   save();
 }

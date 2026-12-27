@@ -90,6 +90,8 @@ button { font: inherit; color: inherit; }
 .skip:focus { left: 8px; }
 
 /* ---------- En-tête et navigation ---------- */
+.exam-active :is(.mainnav, .settings-link, .footer) { display: none; }
+.exam-active { --nav-h: 0px; }
 .topbar {
   position: sticky;
   top: 0;
