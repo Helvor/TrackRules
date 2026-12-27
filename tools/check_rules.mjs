@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { stampWorker } from "./build_site.mjs";
 
 globalThis.location = { search: "", hash: "" };
 const memory = new Map();
@@ -46,10 +47,16 @@ test("malformed hash never throws", () => {
 test("PWA never deletes another cache or substitutes HTML for unknown assets", async () => {
   const handlers = {}, deleted = [];
   const scope = "https://example.test/TrackRules/";
-  const keys = ["other-app", "trackrules-v6", "trackrules:" + scope + ":v6", "trackrules:https://example.test/other/:v1", "trackrules:" + scope + ":v7"];
+  const old = "a".repeat(40), next = "b".repeat(40);
+  const source = await readFile(new URL("../sw.js", import.meta.url), "utf8");
+  const worker = stampWorker(source, next);
+  assert.notEqual(worker, stampWorker(source, old));
+  assert.throws(() => stampWorker(source, "bad"));
+  assert.throws(() => stampWorker(worker, next));
+  const keys = ["other-app", "trackrules-v6", "trackrules:" + scope + ":" + old, "trackrules:https://example.test/other/:v1", "trackrules:" + scope + ":" + next];
   const shell = scope + "index.html";
   const cache = { match: async (url) => url === shell ? "shell-document" : null };
-  vm.runInNewContext(await readFile(new URL("../sw.js", import.meta.url), "utf8"), {
+  vm.runInNewContext(worker, {
     self: { registration: { scope }, addEventListener: (name, f) => handlers[name] = f, clients: { claim() {} } },
     caches: { keys: async () => keys, delete: async (key) => { deleted.push(key); }, open: async () => cache },
     URL, Request, fetch: async () => { throw Error("offline"); }, Promise, Set,
@@ -57,7 +64,7 @@ test("PWA never deletes another cache or substitutes HTML for unknown assets", a
   let p;
   handlers.activate({ waitUntil: (promise) => { p = promise; } });
   await p;
-  assert.deepEqual(deleted, ["trackrules:" + scope + ":v6"]);
+  assert.deepEqual(deleted, ["trackrules:" + scope + ":" + old]);
   const request = (url, mode = "cors") => {
     let result;
     handlers.fetch({ request: { url, mode, method: "GET" }, respondWith: (response) => { result = response; } });

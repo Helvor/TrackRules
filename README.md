@@ -80,7 +80,7 @@ python3 tools/extract_rules.py regles.pdf # ou utilise un fichier local
 python3 tools/validate.py
 ```
 
-Le script régénère `data/rules.json` et les schémas de `assets/figures/`. Les zones de découpe des schémas (`FIGURES`) sont définies par page dans le script et devront être vérifiées si la mise en page change. Incrémentez `VERSION` dans `sw.js` à chaque changement des ressources précachées (code, données, images, styles) : une nouvelle version complète prend le relais une fois les anciens onglets fermés.
+Le script régénère `data/rules.json` et les schémas de `assets/figures/`. Les zones de découpe des schémas (`FIGURES`) sont définies par page dans le script et devront être vérifiées si la mise en page change. Le build Pages (`node tools/build_site.mjs`) inscrit automatiquement le SHA du commit dans `_site/sw.js` : une nouvelle version complète prend le relais une fois les anciens onglets fermés. Le fichier source conserve la valeur `dev` pour le développement local.
 
 Pour la version anglaise, les règles sont extraites du site officiel https://rules.wftda.com (plus fiable que le PDF) :
 

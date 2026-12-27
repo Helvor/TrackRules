@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour l'utiliser hors ligne.
-// Incrémenter VERSION à chaque modification des ressources précachées.
-const VERSION = "v7";
+// Le build Pages remplace la version de développement par le SHA du commit.
+const VERSION = "dev";
 
 const PRECACHE = [
   "./",

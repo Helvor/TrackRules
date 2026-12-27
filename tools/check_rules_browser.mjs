@@ -6,7 +6,8 @@ import { join, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const sourceRoot = fileURLToPath(new URL("../", import.meta.url));
+const root = process.env.TRACKRULES_BUILD_DIR ? resolve(sourceRoot, process.env.TRACKRULES_BUILD_DIR) + "/" : sourceRoot;
 const types = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json",
   ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2",
   ".webmanifest": "application/manifest+json" };
@@ -39,9 +40,14 @@ try {
   await page.goto(url + "#/regles?q=Jammeuse");
   await page.locator(".result").first().waitFor();
   assert.ok(await page.locator(".result").count() > 60);
-  await page.locator(".result a").first().click();
+  await page.locator('.result a[href*="--b"]').first().click();
   await page.locator("#chapter mark").first().waitFor();
   assert.ok(await page.evaluate(() => document.activeElement.id.startsWith("r-")));
+  assert.ok(await page.evaluate(() => {
+    const target = document.activeElement.getBoundingClientRect();
+    const header = document.querySelector(".topbar").getBoundingClientRect();
+    return target.top >= header.bottom - 1 && target.top < window.innerHeight;
+  }), "Exact search result is visible below sticky header");
   const hash = new URL(page.url()).hash;
   await page.locator(".skip").evaluate((el) => el.click());
   assert.equal(new URL(page.url()).hash, hash);
@@ -57,7 +63,11 @@ try {
     const s = JSON.parse(localStorage.getItem("rookierules:v2")).session;
     return s.items[0].order.findIndex((i) => i !== 0);
   });
-  await page.locator(".choice").nth(wrong).click();
+  await page.locator("#lang-btn").focus();
+  await page.keyboard.press(String(wrong + 1));
+  assert.equal(await page.locator(".feedback").count(), 0, "Shortcut ignored outside quiz");
+  await page.locator(".choice").first().focus();
+  await page.keyboard.press(String(wrong + 1));
   await page.locator(".feedback .ref-link").click();
   await page.locator("#sheet:not([hidden])").waitFor();
   assert.ok(await page.locator("#app").evaluate((el) => el.inert));
@@ -68,12 +78,37 @@ try {
   assert.ok(await page.locator(".feedback .ref-link").evaluate((el) => document.activeElement === el));
   await page.evaluate(async () => { await navigator.serviceWorker.ready; await caches.open("unrelated-app"); });
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  if (process.env.GITHUB_SHA && process.env.TRACKRULES_BUILD_DIR) {
+    assert.ok(await page.evaluate((sha) => caches.has("trackrules:" + new URL("./", location.href).href + ":" + sha), process.env.GITHUB_SHA));
+  }
   await context.setOffline(true);
   await page.reload();
   await page.locator(".feedback").waitFor();
   assert.equal(await page.evaluate(() => caches.has("unrelated-app")), true);
   assert.equal(await page.evaluate(() => fetch("not-present.json").then(() => false, () => true)), true);
   assert.deepEqual(errors, []);
+  // Deliberately hold the language data response while navigating elsewhere.
+  const race = await browser.newContext({ locale: "fr-BE", serviceWorkers: "block" });
+  const racePage = await race.newPage();
+  let unblock, requested;
+  const release = new Promise((ok) => { unblock = ok; });
+  const started = new Promise((ok) => { requested = ok; });
+  await racePage.route("**/data/rules.en.json", async (route) => {
+    requested();
+    await release;
+    await route.continue();
+  });
+  await racePage.goto(url + "#/regles/g-jammeur-se");
+  await racePage.locator("#r-g-jammeur-se").waitFor();
+  await racePage.locator("#lang-btn").click();
+  await started;
+  await racePage.evaluate(() => { location.hash = "#/"; });
+  await racePage.locator(".hero").waitFor();
+  unblock();
+  await racePage.waitForFunction(() => document.documentElement.lang === "en");
+  assert.equal(new URL(racePage.url()).hash, "#/");
+  await racePage.locator(".hero").waitFor();
+  await race.close();
   console.log("TrackRules browser: search, anchor, keyboard sheet and offline subpath OK");
 } finally {
   await browser?.close();

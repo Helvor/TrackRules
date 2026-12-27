@@ -85,7 +85,7 @@ function setTitle(title) {
 
 function focusMain() {
   window.scrollTo(0, 0);
-  const heading = app.querySelector("h1, h2");
+  const heading = app.querySelector("h1, h2, .quiz[tabindex]");
   const target = heading || app;
   target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -284,6 +284,7 @@ function viewQuiz(_parts, params) {
   }
   setTitle(session.mode === "exam" ? t("exam.title") : t("quiz.title"));
   renderQuestion(resumeExisting);
+  focusMain();
 }
 
 const LETTERS = ["A", "B", "C", "D"];
@@ -300,7 +301,7 @@ function renderQuestion(resumeExisting = false) {
   if (exam && !done && !document.hidden && !openDeadline(s)) return restoreAndRoute();
   const theme = themeById(item.q.theme);
   app.innerHTML = `
-    <div class="quiz">
+    <div class="quiz" tabindex="-1" role="region" aria-labelledby="q-text">
       ${resumeExisting ? `<p class="muted" role="status">${t("session.alreadyActive")}</p>` : ""}
       ${exam ? `<p class="muted small">${t("session.examLock")}</p>` : ""}
       <div class="quiz-top">
@@ -363,8 +364,10 @@ function renderQuestion(resumeExisting = false) {
   nextBtn.addEventListener("click", next);
   document.getElementById("quit").addEventListener("click", quitSession);
 
+  const quizRegion = app.querySelector(".quiz");
   document.onkeydown = (e) => {
-    if (!document.getElementById("sheet").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true]") || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (e.target !== quizRegion && !e.target.closest?.(".quiz .choice, .quiz #next")) return;
+    if (!document.getElementById("sheet").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true]") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
     const k = e.key.toUpperCase();
     const idx = "1234".includes(k) && k.length === 1 ? Number(k) - 1 : LETTERS.indexOf(k);
     if (idx >= 0 && idx < buttons.length && k.length === 1) { e.preventDefault(); choose(idx); }
@@ -827,7 +830,7 @@ async function switchLang() {
   if (button.disabled) return;
   button.disabled = true;
   const previous = getLang();
-  const { parts } = parseHash();
+  const originalHash = location.hash;
   setLang(previous === "fr" ? "en" : "fr");
   try {
     await Promise.all([loadRules(), loadQuestions()]);
@@ -842,7 +845,8 @@ async function switchLang() {
   }
   // Un changement explicite prime sur le paramètre de langue d’arrivée.
   const currentUrl = new URL(location.href);
-  if (parts[0] === "regles" && parts[1]) {
+  const { parts } = parseHash();
+  if (location.hash === originalHash && parts[0] === "regles" && parts[1]) {
     currentUrl.hash = "#/regles/" + encodeURIComponent(translatedAnchor(parts[1], getLang()));
     history.replaceState(null, "", currentUrl);
   }
