@@ -103,6 +103,11 @@ button { font: inherit; color: inherit; }
   background: var(--bar);
   color: var(--bar-fg);
 }
+/* Ne pas ancrer le header au viewport de mise en page pendant l'animation
+   du clavier tactile. Relative conserve exactement sa place dans le flux. */
+@media (max-width: 760px), (pointer: coarse) {
+  body.search-editing .topbar { position: relative; }
+}
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--bar-fg); font-family: var(--display); font-weight: 800; font-size: 1.6rem; text-transform: uppercase; letter-spacing: 0.01em; }
 .brand:hover { color: var(--bar-fg); }
 .brand strong { color: var(--bar-accent); font-weight: 800; }
