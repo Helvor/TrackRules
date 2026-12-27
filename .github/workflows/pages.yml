@@ -29,16 +29,18 @@ jobs:
         run: node tools/check_ecriture.mjs
       - name: Vérifier les sessions et le barème
         run: node --test tools/check_sessions.mjs tools/check_rules.mjs tools/check_progress.mjs
-      - name: Installer Chromium de test
+      - name: Installer Chromium et WebKit de test
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.66.0
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
       - name: Préparer le site
         run: node tools/build_site.mjs
       - name: Tester reprise de session, chrono et examen en navigateur
         run: node tools/check_sessions_browser.mjs
       - name: Tester recherche, accessibilité et usage hors ligne
         run: TRACKRULES_BUILD_DIR=_site node tools/check_rules_browser.mjs
+      - name: Tester recherche mobile et en-tête (Chromium et WebKit)
+        run: TRACKRULES_BUILD_DIR=_site node tools/check_mobile_search_browser.mjs
       - if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
       - if: github.event_name != 'pull_request'

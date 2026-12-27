@@ -34,6 +34,9 @@ const routes = {
 const NAV = { "": "home", entrainement: "train", examen: "exam", regles: "rules", revisions: "review", reglages: "settings" };
 
 function route() {
+  // Retirer le focus avant de remplacer le champ (notamment après une
+  // recherche : Safari doit pouvoir fermer son clavier normalement).
+  blurSearchInput();
   let { parts, params } = parseHash();
   let name = parts[0] ?? "";
   const locked = isActive(session) && session.mode === "exam";
@@ -97,6 +100,85 @@ function focusMain() {
   target.tabIndex = -1;
   target.focus({ preventScroll: true });
 }
+
+// Sur iOS, le clavier déplace/redimensionne le viewport visuel alors que le
+// viewport de mise en page (et donc le sticky) peut rester inchangé. Pendant
+// l'édition et la fermeture du clavier, laisser le header dans le flux normal.
+// Aucun verrouillage du défilement, aucune détection d'iPhone, aucun zoom forcé.
+const searchSelector = "#home-q, #rules-q";
+const touchLayout = matchMedia("(max-width: 760px), (pointer: coarse)");
+let editingSearch = false;
+let searchSettleTimer = null;
+let searchSettleStart = null;
+let searchViewportChanged = null;
+
+function blurSearchInput() {
+  if (!document.activeElement?.matches(searchSelector)) return;
+  document.activeElement.blur();
+  // Normalement focusout a déjà lancé la transition ; garder un filet de
+  // sécurité au cas où le navigateur n'a pas émis cet événement.
+  if (!document.activeElement?.matches(searchSelector)) finishSearchEditing();
+}
+
+function beginSearchEditing() {
+  clearTimeout(searchSettleTimer);
+  searchSettleStart = null;
+  searchViewportChanged = null;
+  editingSearch = true;
+  document.body.classList.toggle("search-editing", touchLayout.matches);
+}
+
+function finishSearchEditing() {
+  if (!editingSearch) return;
+  editingSearch = false;
+  if (!document.body.classList.contains("search-editing")) return;
+  searchSettleStart = performance.now();
+  searchViewportChanged = searchSettleStart;
+  settleSearchHeader();
+}
+
+function settleSearchHeader() {
+  if (editingSearch || searchSettleStart === null) return;
+  clearTimeout(searchSettleTimer);
+  const now = performance.now();
+  // Laisser le temps à l'animation de fermeture de commencer, puis attendre
+  // un court calme du viewport. La limite évite qu'un pan/zoom maintienne
+  // l'en-tête défixé indéfiniment (même si resize/scroll continue).
+  const at = Math.min(searchSettleStart + 1000,
+    Math.max(searchSettleStart + 350, searchViewportChanged + 160));
+  const restoreSticky = () => {
+    if (editingSearch) return;
+    document.body.classList.remove("search-editing");
+    searchSettleStart = null;
+    searchViewportChanged = null;
+    searchSettleTimer = null;
+  };
+  if (now >= at) restoreSticky();
+  else searchSettleTimer = setTimeout(restoreSticky, at - now);
+}
+
+document.addEventListener("focusin", (e) => {
+  if (e.target.matches(searchSelector)) beginSearchEditing();
+});
+document.addEventListener("focusout", (e) => {
+  if (e.target.matches(searchSelector)) finishSearchEditing();
+});
+// Un tap sur du texte non focalisable peut laisser l'input actif dans Safari.
+// Ne pas intercepter le geste ni effacer sa valeur ; ne pas fermer le clavier
+// sur un simple scroll/touchstart ou un clic à l'intérieur du formulaire.
+document.addEventListener("click", (e) => {
+  const input = document.activeElement;
+  if (input?.matches(searchSelector) && !input.form?.contains(e.target)) blurSearchInput();
+});
+function onSearchViewportChange() {
+  if (!editingSearch && searchSettleStart !== null) {
+    searchViewportChanged = performance.now();
+    settleSearchHeader();
+  }
+}
+window.visualViewport?.addEventListener("resize", onSearchViewportChange);
+window.visualViewport?.addEventListener("scroll", onSearchViewportChange);
+window.addEventListener("resize", onSearchViewportChange);
 
 // ---------- Accueil ----------
 
@@ -171,6 +253,7 @@ function viewHome() {
   document.getElementById("home-search").addEventListener("submit", (e) => {
     e.preventDefault();
     const q = document.getElementById("home-q").value.trim();
+    blurSearchInput();
     go(q ? `#/regles?q=${encodeURIComponent(q)}` : "#/regles");
   });
   focusMain();
@@ -642,6 +725,7 @@ function bindSearch() {
     e.preventDefault();
     const q = document.getElementById("rules-q").value.trim();
     const part = document.getElementById("rules-part")?.value || "";
+    blurSearchInput();
     go(q ? `#/regles?q=${encodeURIComponent(q)}${part ? "&part=" + encodeURIComponent(part) : ""}` : "#/regles");
   });
 }
